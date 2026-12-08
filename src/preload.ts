@@ -26,6 +26,8 @@ const api: UmmApi = {
     return () => void ipcRenderer.removeListener('catalog:changed', handler);
   },
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+  getRatings: () => ipcRenderer.invoke('reviews:ratings'),
+  getReviews: (modId, offset) => ipcRenderer.invoke('reviews:get', modId, offset),
 };
 
 contextBridge.exposeInMainWorld('umm', api);

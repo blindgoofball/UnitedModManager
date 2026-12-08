@@ -285,6 +285,37 @@ interface SubmitBuildResult extends SubmitCheckResult {
   json: string;
 }
 
+/** The average and number of ratings a mod has. Mods nobody has rated are left out. */
+interface RatingSummary {
+  average: number;
+  count: number;
+}
+
+interface RatingsResult {
+  ratings: Record<string, RatingSummary>;
+  /** True when these came from an earlier copy because the website could not be reached. */
+  stale: boolean;
+  savedAt?: string;
+  /** No ratings at all could be had, not even an old copy. */
+  unavailable?: boolean;
+}
+
+interface ReviewItem {
+  id: number;
+  username: string;
+  rating: number;
+  /** Plain text. Never treat it as HTML. */
+  text: string;
+  created: string;
+  edited: string | null;
+}
+
+interface ReviewsPage {
+  summary: { count: number; average: number | null; stars: Record<string, number> };
+  reviews: ReviewItem[];
+  total: number;
+}
+
 interface UmmApi {
   listMods(): Promise<ModSummary[]>;
   getMod(id: string): Promise<ModDetail | null>;
@@ -305,6 +336,8 @@ interface UmmApi {
   /** Called when a newer mod list has been downloaded and is now in use. */
   onCatalogChanged(listener: () => void): () => void;
   openExternal(url: string): Promise<boolean>;
+  getRatings(): Promise<RatingsResult>;
+  getReviews(modId: string, offset: number): Promise<{ ok: true; page: ReviewsPage } | { ok: false; error: string }>;
 }
 
 interface Window {

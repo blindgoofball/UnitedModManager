@@ -12,6 +12,7 @@ import { detectPresence } from './install/presence';
 import { needsConsoleWindow, runInConsoleWindow } from './install/run-installer';
 import { readInstalled, upsertRecords, writeInstalled } from './installed';
 import { getLibrary, resolveGames } from './library';
+import { getRatings, getReviews, reviewsBaseUrl, ReviewsDeps } from './reviews';
 import { readSettings, writeSettings } from './settings';
 import { buildSubmission, checkSubmission, githubNewFileUrl, SubmitDeps } from './submit';
 import { computeStatus } from './updates';
@@ -390,6 +391,9 @@ ipcMain.handle('games:clear-folder', (_e, gameId: unknown): boolean => {
   writeSettings(settingsFile(), settings);
   return true;
 });
+const reviewsDeps = (): ReviewsDeps => ({ fetch, baseUrl: reviewsBaseUrl(), cacheFile: userData('ratings-cache.json') });
+ipcMain.handle('reviews:ratings', () => getRatings(reviewsDeps()));
+ipcMain.handle('reviews:get', (_e, modId: unknown, offset: unknown) => getReviews(modId, offset, reviewsDeps()));
 ipcMain.handle('app:open-external', async (_e, url: unknown) => {
   if (typeof url !== 'string' || !url.startsWith('https://')) return false;
   await shell.openExternal(url);

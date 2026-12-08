@@ -29,6 +29,19 @@ let current: { view: ViewName; from?: ViewName } = { view: 'home' };
 let renderToken = 0; // lets a slow load be ignored if the user has already moved on
 let catalog: ModSummary[] = [];
 let updatesAvailable = 0;
+let ratings: Record<string, RatingSummary> = {};
+
+/** "4.5 out of 5, from 12 ratings", or "Not rated yet". Plain words, so a screen reader reads it as is. */
+function ratingText(s: RatingSummary | undefined): string {
+  if (!s || s.count === 0) return 'Not rated yet';
+  return `Rated ${s.average.toFixed(1)} out of 5, from ${plural(s.count, 'rating', 'ratings')}`;
+}
+
+/** Stars for the eye. Hidden from screen readers, because the words beside them say the same thing. */
+function starsEl(rating: number): HTMLElement {
+  const whole = Math.round(rating);
+  return el('span', { class: 'stars', 'aria-hidden': 'true' }, '★'.repeat(whole) + '☆'.repeat(5 - whole));
+}
 
 // ---------- small helpers ----------
 
@@ -277,12 +290,26 @@ async function showLibrary(token: number, opts: ShowOptions): Promise<void> {
 // ---------- Browse ----------
 
 function modCard(m: ModSummary): HTMLLIElement {
-  return el('li', {}, el('h3', {}, m.name), el('p', { class: 'muted' }, `${m.game} · by ${m.author}`), el('p', {}, m.description), detailButton(m, 'browse'));
+  const rating = ratings[m.id];
+  return el(
+    'li',
+    {},
+    el('h3', {}, m.name),
+    el('p', { class: 'muted' }, `${m.game} · by ${m.author}`),
+    el('p', {}, m.description),
+    el('p', { class: 'rating' }, rating ? starsEl(rating.average) : null, rating ? ' ' : null, ratingText(rating)),
+    detailButton(m, 'browse'),
+  );
 }
 
 async function showBrowse(token: number, opts: ShowOptions): Promise<void> {
   const v = skeleton('Browse');
+  v.status.textContent = 'Loading…';
+  // Ratings come from the website. Without them the list still works, just without stars.
+  const found = await window.umm.getRatings().catch(() => null);
   if (token !== renderToken) return;
+  ratings = found?.ratings ?? {};
+  v.status.textContent = '';
 
   const search = el('input', { id: 'search', type: 'search', autocomplete: 'off' });
   const gameSelect = el('select', { id: 'game-filter' }, el('option', { value: '' }, 'All games'));
@@ -290,6 +317,7 @@ async function showBrowse(token: number, opts: ShowOptions): Promise<void> {
   for (const [id, name] of [...games].sort((a, b) => a[1].localeCompare(b[1]))) {
     gameSelect.append(el('option', { value: id }, name));
   }
+  const sortSelect = el('select', { id: 'sort' }, el('option', { value: 'name' }, 'Name'), el('option', { value: 'rating' }, 'Highest rated'));
   const results = el('ul', { class: 'cards' });
   v.body.append(
     el(
@@ -298,19 +326,22 @@ async function showBrowse(token: number, opts: ShowOptions): Promise<void> {
       el('div', { class: 'controls' },
         el('div', {}, el('label', { for: 'search' }, 'Search mods'), search),
         el('div', {}, el('label', { for: 'game-filter' }, 'Game'), gameSelect),
+        el('div', {}, el('label', { for: 'sort' }, 'Sort by'), sortSelect),
       ),
     ),
     el('h2', {}, 'Mods'),
     results,
   );
 
-  const sorted = [...catalog].sort((a, b) => a.name.localeCompare(b.name));
+  const byName = [...catalog].sort((a, b) => a.name.localeCompare(b.name));
+  // Best average first; with equal averages, the one more people rated; unrated mods last, by name.
+  const byRating = [...byName].sort((a, b) => (ratings[b.id]?.average ?? 0) - (ratings[a.id]?.average ?? 0) || (ratings[b.id]?.count ?? 0) - (ratings[a.id]?.count ?? 0));
   let announceTimer: number | undefined;
 
   function update(announceSoon: boolean): void {
     const q = search.value.trim().toLowerCase();
     const game = gameSelect.value;
-    const matches = sorted.filter(
+    const matches = (sortSelect.value === 'rating' ? byRating : byName).filter(
       (m) => (!game || m.gameId === game) && (!q || [m.name, m.game, m.description, m.author].some((s) => s.toLowerCase().includes(q))),
     );
     results.replaceChildren(...matches.map(modCard));
@@ -322,7 +353,10 @@ async function showBrowse(token: number, opts: ShowOptions): Promise<void> {
 
   search.addEventListener('input', () => update(true));
   gameSelect.addEventListener('change', () => update(false));
+  sortSelect.addEventListener('change', () => update(false));
   update(false);
+  if (found?.stale && !found.unavailable) v.status.textContent += ' Ratings may be out of date.';
+  if (found?.unavailable) v.status.textContent += ' Ratings could not be loaded.';
   if (!focusKey(opts.focusKey)) v.h1.focus();
 }
 
@@ -384,7 +418,70 @@ async function showDetail(token: number, opts: ShowOptions): Promise<void> {
     const url = m.homepage;
     v.body.append(actionButton('Open homepage in your browser', 'homepage', () => void window.umm.openExternal(url)));
   }
+  reviewsSection(v.body, m.id, token);
   focusKey(opts.focusKey);
+}
+
+// ---------- Ratings and reviews ----------
+
+function reviewItem(r: ReviewItem): HTMLLIElement {
+  const when = el('span', {}, 'on ', timeEl(r.created));
+  const parts: Child[] = [
+    el('p', { class: 'review-head' }, starsEl(r.rating), ' ', el('strong', {}, `${r.rating} out of 5`), ` by ${r.username} `, when, r.edited ? el('span', { class: 'muted' }, ' (edited)') : null),
+  ];
+  // The text is set as text, never as HTML, because anyone with an account wrote it.
+  if (r.text) parts.push(el('p', { class: 'review-text' }, r.text));
+  return el('li', {}, ...parts);
+}
+
+/** Adds the ratings and reviews of one mod to the page, and fills them in when they arrive. */
+function reviewsSection(body: HTMLElement, modId: string, token: number): void {
+  const heading = el('h2', {}, 'Ratings and reviews');
+  const status = el('p', { role: 'status', class: 'status' }, 'Loading reviews…');
+  const summaryEl = el('div');
+  const list = el('ul', { class: 'cards reviews' });
+  const more = el('div');
+  body.append(heading, status, summaryEl, list, more);
+
+  let shown = 0;
+  /** Returns where in the list the reviews just added start. */
+  async function load(first: boolean): Promise<number> {
+    const res = await window.umm.getReviews(modId, shown).catch(() => ({ ok: false as const, error: 'Reviews could not be loaded right now.' }));
+    if (token !== renderToken) return shown;
+    more.replaceChildren();
+    if (!res.ok) {
+      status.textContent = res.error;
+      const retry = actionButton('Try again', 'reviews-retry', () => { status.textContent = 'Loading reviews…'; void load(first); });
+      more.append(retry);
+      if (!first) retry.focus(); // the button that was pressed is gone, so keep the keyboard on something
+      return shown;
+    }
+    const { summary, reviews, total } = res.page;
+    if (first) {
+      status.textContent = '';
+      if (summary.count === 0) {
+        summaryEl.replaceChildren(el('p', {}, 'Nobody has rated this mod yet.'));
+      } else {
+        const dist = el('ul', { class: 'distribution' });
+        for (let i = 5; i >= 1; i--) dist.append(el('li', {}, `${plural(i, 'star', 'stars')}: ${summary.stars[String(i)] ?? 0}`));
+        summaryEl.replaceChildren(el('p', {}, summary.average !== null ? starsEl(summary.average) : null, ' ', el('strong', {}, ratingText({ average: summary.average ?? 0, count: summary.count }))), dist);
+      }
+    }
+    for (const r of reviews) list.append(reviewItem(r));
+    const before = shown;
+    shown += reviews.length;
+    if (!first && reviews.length > 0) status.textContent = `${plural(reviews.length, 'more review', 'more reviews')} shown.`;
+    if (shown < total && reviews.length > 0) {
+      more.append(actionButton(`Show more reviews (${total - shown} left)`, 'reviews-more', () => void load(false).then((at) => {
+        // The button that was pressed is gone, so put the keyboard on the first review just added.
+        const added = list.querySelectorAll<HTMLElement>(':scope > li')[at];
+        added?.setAttribute('tabindex', '-1');
+        added?.focus();
+      })));
+    }
+    return before;
+  }
+  void load(true);
 }
 
 function installSection(v: { status: HTMLElement; body: HTMLElement }, detail: ModDetail, from: ViewName, openerKey?: string): void {

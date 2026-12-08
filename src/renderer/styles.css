@@ -47,6 +47,11 @@ h1:focus { outline: none; }
 .status { min-height: 1.5rem; margin: .25rem 0 .75rem; color: var(--muted); }
 .notice { margin: .75rem 0; padding: .75rem 1rem; border: 2px solid var(--border); border-radius: 6px; background: var(--warn-bg); color: var(--warn-fg); }
 .muted { color: var(--muted); }
+.stars { color: var(--accent); letter-spacing: .1em; }
+.rating { margin: .35rem 0; }
+.review-head { font-size: .95rem; }
+ul.distribution { margin: .25rem 0 .5rem; padding-left: 1.25rem; }
+ul.reviews li:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 ul.cards { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: .75rem; }
 ul.cards > li { padding: .85rem 1.1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }

@@ -13,7 +13,10 @@ edges, and please report them.
 - **Home**: the newest mod releases, with dates taken from GitHub. The mod list itself is also
   downloaded from this repository, so new mods appear without updating the app. It works offline
   too, using the last list it downloaded.
-- **Browse**: search the catalog, filter by game, and read about each mod.
+- **Browse**: search the catalog, filter by game, sort by name or by rating, and read about each mod.
+- **Ratings and reviews**: each mod's page shows its average rating out of 5 and what people wrote, from
+  the Nibble Nerds website. Reading needs no account, and nothing about you is sent. If the website can't
+  be reached, the last ratings the app saw are shown and marked as possibly out of date.
 - **Library**: the games found on your computer and the mods for them. Games are found through
   Steam or their usual folders. For anything else, you choose the folder yourself.
 - **Install**: you review a plain-language list of exactly what will happen before anything runs.
@@ -52,6 +55,9 @@ Other useful commands:
 npm test            # build, then run the automated tests
 npm run catalog     # check every mod file in the catalog
 ```
+
+To try the reviews against a website running on this computer, set `UMM_REVIEWS_URL` (for example
+`http://localhost:5000`) before `npm start`. Plain `http` is accepted only for this computer.
 
 `npm test` skips a few tests that briefly open real console windows. To include them, set
 `UMM_WINDOW_TESTS=1` first.
