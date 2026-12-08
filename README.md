@@ -86,6 +86,8 @@ Some things the checker insists on, to keep users safe:
 - A script from inside a zip may be run only if the zip is verified by hash, the script is a
   `.exe`, `.bat`, `.cmd` or `.ps1` inside the folder the zip unpacks into, and it is one of the files
   that were just unpacked.
+- The zip may unpack into `{temp}`, a scratch folder made for that one install and deleted when it ends,
+  so a mod that only ships an installer package leaves nothing behind. `{temp}` is allowed only there.
 - Anything that could overwrite a user's file must make a backup first.
 - Removal steps may only touch folders the manifest names, and a wildcard like `*.jar` is
   refused because it could match far more than the mod's own files.

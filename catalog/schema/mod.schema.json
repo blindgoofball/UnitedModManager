@@ -154,6 +154,11 @@
       "pattern": "^\\{(game|home|appdata|localappdata|locallow|documents|appsupport|workshop)\\}(/.*)?$",
       "description": "Must start with a path token. Use forward slashes. {workshop} is the game's Steam Workshop download folder."
     },
+    "unpackPath": {
+      "type": "string",
+      "pattern": "^\\{(game|home|appdata|localappdata|locallow|documents|appsupport|workshop|temp)\\}(/.*)?$",
+      "description": "Like a normal path, and {temp} is also allowed: a scratch folder made for this one install and deleted when it ends. Use it to unpack an archive, run a script from it, and leave nothing behind."
+    },
     "uninstallStep": {
       "oneOf": [
         {
@@ -213,7 +218,7 @@
             "type": { "const": "extract" },
             "when": { "$ref": "#/definitions/when" },
             "file": { "type": "string", "description": "Defaults to the most recent download." },
-            "to": { "$ref": "#/definitions/path" },
+            "to": { "$ref": "#/definitions/unpackPath" },
             "stripTopLevel": { "type": "boolean", "default": false }
           }
         },
@@ -226,7 +231,7 @@
             "type": { "const": "run" },
             "when": { "$ref": "#/definitions/when" },
             "file": { "type": "string", "minLength": 1, "description": "A file downloaded by an earlier download step." },
-            "path": { "$ref": "#/definitions/path", "description": "A script or program inside a folder an earlier unpack step wrote to. .exe, .bat, .cmd or .ps1 only; no wildcards. The archive it came from must be verified by hash." },
+            "path": { "$ref": "#/definitions/unpackPath", "description": "A script or program inside a folder an earlier unpack step wrote to. .exe, .bat, .cmd or .ps1 only; no wildcards. The archive it came from must be verified by hash." },
             "interactive": { "type": "boolean" },
             "args": { "type": "array", "items": { "type": "string" } },
             "elevate": { "type": "boolean" }

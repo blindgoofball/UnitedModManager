@@ -55,6 +55,7 @@ export function formProblems(f: SubmitForm, games: GameDef[]): string[] {
     } else {
       if (!f.zipAsset.trim()) p.push('Type the name of the zip file in the release.');
       const script = f.scriptPath.trim();
+      if (f.scriptInTemp && !script) p.push('A temporary folder is deleted afterwards, so it only makes sense with a script to run from it. Type the script, or untick the temporary folder.');
       if (script) {
         if (!/\.(exe|bat|cmd|ps1)$/i.test(script)) p.push('The script to run must be a .exe, .bat, .cmd or .ps1 file.');
         if (/[*?]/.test(script)) p.push('The script to run must be one exact file, with no * or ? in its name.');
@@ -140,8 +141,9 @@ export function buildManifest(f: SubmitForm, games: GameDef[]): Record<string, u
   }
 
   // zip
+  const scratch = f.scriptInTemp && !!relativeInGame(f.scriptPath);
   const into = relativeInGame(f.unpackInto);
-  const target = into ? `{game}/${into}` : '{game}';
+  const target = scratch ? '{temp}' : into ? `{game}/${into}` : '{game}';
   const zipSteps: Record<string, unknown>[] = [{ type: 'download', asset: f.zipAsset.trim(), githubDigest: true }, { type: 'extract', to: target }];
   const script = relativeInGame(f.scriptPath);
   // A script that comes with the mod runs after unpacking, from inside the folder it was unpacked to.
@@ -149,7 +151,7 @@ export function buildManifest(f: SubmitForm, games: GameDef[]): Record<string, u
   m.methods = [{ id: 'manual', label: 'Manual install', recommended: true, steps: zipSteps }];
   m.updates = f.tag.trim() ? { strategy: 'asset-changed', asset: f.zipAsset.trim() } : { strategy: 'release-tag' };
   const folder = relativeInGame(f.createdFolder);
-  if (folder) {
+  if (folder && !scratch) { // nothing is left behind in a scratch folder, so there is nothing to detect or remove
     const where = `${target}/${folder}`;
     m.detect = [{ method: 'manual', path: where }];
     m.uninstall = [{ type: 'delete', path: where }];

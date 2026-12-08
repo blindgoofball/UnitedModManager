@@ -18,7 +18,7 @@ const form = (over = {}) => ({
   gameChoice: 'rimworld', newGameName: '', platforms: ['windows'], install: 'zip',
   repo: 'someone/test-mod', tag: '', workshopItemId: '',
   installerAsset: '', hashSource: 'digest', hashFile: '', interactive: true, selfUpdating: false, leftoverPath: '',
-  zipAsset: 'TestMod.zip', unpackInto: 'Mods', createdFolder: 'TestMod', scriptPath: '', scriptInteractive: true,
+  zipAsset: 'TestMod.zip', unpackInto: 'Mods', createdFolder: 'TestMod', scriptPath: '', scriptInteractive: true, scriptInTemp: false,
   ...over,
 });
 const asset = (name, extra = {}) => ({ name, size: 1024, url: `https://x/${name}`, ...extra });
@@ -85,6 +85,18 @@ test('a zip with an install script: the script runs after unpacking, and the ent
   // Backslashes, a leading slash and a script at the top of the unpack folder all come out right.
   const odd = JSON.parse((await sub.buildSubmission(form({ unpackInto: '', scriptPath: '\\setup.cmd', scriptInteractive: false }), deps())).json);
   assert.deepEqual(odd.methods[0].steps[2], { type: 'run', path: '{game}/setup.cmd', interactive: false });
+});
+
+test('a script from a zip can run from a temporary folder, which needs a script and leaves nothing to detect', async () => {
+  const r = await sub.buildSubmission(form({ scriptPath: 'TestMod/install.bat', scriptInTemp: true }), deps());
+  assert.deepEqual(r.problems, []);
+  const m = JSON.parse(r.json);
+  assert.equal(m.methods[0].steps[1].to, '{temp}');
+  assert.deepEqual(m.methods[0].steps[2], { type: 'run', path: '{temp}/TestMod/install.bat', interactive: true });
+  assert.equal(m.detect, undefined);
+  assert.equal(m.uninstall, undefined);
+  const none = await sub.buildSubmission(form({ scriptInTemp: true }), deps());
+  assert.ok(none.problems.some((p) => /temporary folder is deleted afterwards/.test(p)));
 });
 
 test('a script in the form must be one exact script file that stays inside the unpack folder', async () => {
@@ -185,6 +197,20 @@ test('the shared rules for scripts inside archives: must follow a verified unpac
   // A step with neither file nor path is not valid at all.
   const neither = await withRun((m) => delete run(m).path);
   assert.ok(neither.length > 0);
+});
+
+test('{temp}: unpack there only to run a script from it, and nowhere else', async () => {
+  const build = async (mutate) => {
+    const m = JSON.parse((await sub.buildSubmission(form(), deps())).json);
+    m.methods[0].steps[1].to = '{temp}';
+    m.methods[0].steps.push({ type: 'run', path: '{temp}/TestMod/install.bat', interactive: true });
+    mutate(m);
+    return (await sub.checkSubmission(JSON.stringify(m), deps())).problems;
+  };
+  assert.deepEqual(await build(() => {}), [], 'unpack to {temp}, then run from it, is accepted');
+  assert.ok((await build((m) => m.methods[0].steps.pop())).some((p) => /temporary folder that is deleted afterwards/.test(p)));
+  assert.ok((await build((m) => m.methods[0].steps.push({ type: 'copy', from: { url: 'https://x.test/a.xml' }, to: '{temp}/a.xml', backup: true }))).length > 0, 'a copy cannot target {temp}');
+  assert.ok((await build((m) => (m.detect = [{ path: '{temp}/TestMod' }]))).length > 0, 'detection cannot use {temp}');
 });
 
 test('broken JSON and schema errors are reported clearly', async () => {

@@ -1,4 +1,6 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type { DetectEnv } from '../detect';
 import { downloadFile } from './download';
@@ -13,6 +15,8 @@ export interface EngineDeps {
   platform: Platform;
   downloadsDir: string;
   backupsDir: string;
+  /** Where scratch folders for {temp} are made. Defaults to a folder in the system temp area. */
+  tempDir?: string;
   fetch: typeof fetch;
   catalog: {
     manifest(id: string): ModManifest | null;
@@ -44,6 +48,8 @@ export interface InstallPlan {
   gamePath: string;
   methodIds: Record<string, string>;
   gameVersion?: string;
+  /** The {temp} folder for this install. Made only if a step unpacks into it, and deleted at the end. */
+  tempRoot: string;
   steps: PlannedStep[];
   confirmations: { id: string; text: string }[];
   warnings: string[];
@@ -141,7 +147,8 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
     if (!mod.gameVersions.includes(input.gameVersion)) throw new Error(`${mod.name} does not support game version ${input.gameVersion}.`);
   }
 
-  const roots = tokenRoots(deps.env, input.gamePath, input.steamAppId);
+  const tempRoot = path.join(deps.tempDir ?? path.join(os.tmpdir(), 'UnitedModManager'), `install-${crypto.randomBytes(6).toString('hex')}`);
+  const roots = tokenRoots(deps.env, input.gamePath, input.steamAppId, tempRoot);
   const plan: InstallPlan = {
     kind: 'install',
     modId: mod.id,
@@ -151,6 +158,7 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
     gamePath: input.gamePath,
     methodIds: {},
     gameVersion: input.gameVersion,
+    tempRoot,
     steps: [],
     confirmations: [],
     warnings: [],
@@ -238,7 +246,9 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
           if (!/\.zip$/i.test(file)) throw new Error(`${file} is not a .zip file, which is the only archive type supported so far.`);
           planned.target = expandInstallPath(step.to, roots);
           unpackTargets.push(planned.target);
-          planned.text = `Unpack ${file} into ${planned.target}. Any existing copy of the same folders is moved to a backup first`;
+          planned.text = isInside(tempRoot, planned.target) || planned.target === tempRoot
+            ? `Unpack ${file} into a temporary folder that is deleted when the installation ends`
+            : `Unpack ${file} into ${planned.target}. Any existing copy of the same folders is moved to a backup first`;
           break;
         }
         case 'run': {
@@ -256,9 +266,10 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
               throw new Error(`${manifest.name}: the script "${step.path}" is not inside a folder that is unpacked earlier.`);
             }
             planned.target = script;
+            const from = isInside(tempRoot, script) ? 'the temporary folder' : path.dirname(script);
             planned.text = step.interactive
-              ? `Run the script ${path.basename(script)} from ${path.dirname(script)}. It opens its own window, and you answer its questions there`
-              : `Run the script ${path.basename(script)} from ${path.dirname(script)}`;
+              ? `Run the script ${path.basename(script)} from ${from}. It opens its own window, and you answer its questions there`
+              : `Run the script ${path.basename(script)} from ${from}`;
             break;
           }
           if (!step.file || !downloaded.has(step.file)) throw new Error(`${manifest.name}: run step "${step.file ?? ''}" was not downloaded first.`);
@@ -269,6 +280,7 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
         }
         case 'copy': {
           planned.target = expandInstallPath(step.to, roots);
+          if (planned.target === tempRoot || isInside(tempRoot, planned.target)) throw new Error(`${manifest.name}: {temp} can only be used to unpack an archive and run a script from it.`);
           const mode = step.ifExists ?? 'ask';
           const exists = fs.existsSync(planned.target);
           const host = new URL(step.from.url).host;
@@ -427,6 +439,22 @@ export async function executeInstall(
   };
   const notes: string[] = [];
   const total = plan.steps.length;
+  const inScratch = (p: string) => p === plan.tempRoot || isInside(plan.tempRoot, p);
+
+  // The {temp} folder is ours alone (a fresh name for this install), so it is safe to remove whole.
+  // The exception is an installer we could only hand to the shell: it may still be running from there.
+  const cleanScratch = () => {
+    if (!fs.existsSync(plan.tempRoot)) return;
+    if ([...perMod.values()].some((s) => s.launchedOnly)) {
+      notes.push(`The installer is still running from a temporary folder (${plan.tempRoot}). Delete that folder once it has finished.`);
+      return;
+    }
+    try {
+      fs.rmSync(plan.tempRoot, { recursive: true, force: true });
+    } catch {
+      notes.push(`The temporary folder ${plan.tempRoot} could not be deleted. You can delete it yourself.`);
+    }
+  };
 
   for (let i = 0; i < total; i++) {
     const ps = plan.steps[i];
@@ -461,6 +489,7 @@ export async function executeInstall(
           const result = await extractZip(d.file, target, {
             stripTopLevel: step.stripTopLevel,
             beforeWrite: (roots) => {
+              if (inScratch(target)) return; // a fresh scratch folder has nothing to back up
               for (const root of roots) {
                 const existing = path.join(target, root);
                 if (fs.existsSync(existing)) {
@@ -534,14 +563,16 @@ export async function executeInstall(
       }
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
+      cleanScratch();
       return { ok: false, message: `Step ${i + 1} of ${total} failed: ${why}`, notes };
     }
   }
+  cleanScratch();
 
   // Build the records. Only things we can actually track (unpacked files, or an installer) get one.
   const records: InstallRecord[] = [];
   for (const [modId, s] of perMod) {
-    if (s.extracted.length === 0 && !s.ran) continue;
+    if (s.extracted.every((g) => inScratch(g.baseDir)) && !s.ran) continue;
     const manifest = deps.catalog.manifest(modId);
     const watched = manifest?.updates.asset ? globToRegExp(manifest.updates.asset) : undefined;
     const main = s.downloads.find((d) => watched?.test(d.name)) ?? s.downloads[0];
@@ -557,7 +588,7 @@ export async function executeInstall(
       assetHash: main?.sha256,
       assetUpdatedAt: main?.asset?.updatedAt,
       installedAt: (deps.now?.() ?? new Date()).toISOString(),
-      extracted: s.extracted,
+      extracted: s.extracted.filter((g) => !inScratch(g.baseDir)), // scratch files are gone by now
       launchedOnly: s.launchedOnly || undefined,
     });
   }

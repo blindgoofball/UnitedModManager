@@ -269,6 +269,8 @@ interface SubmitForm {
   /** A script to run after unpacking, as a path inside the unpack folder, such as MyMod/install.bat. */
   scriptPath: string;
   scriptInteractive: boolean;
+  /** Unpack into a scratch folder that is deleted afterwards, instead of the game folder. Needs a script. */
+  scriptInTemp: boolean;
 }
 
 interface SubmitCheckResult {

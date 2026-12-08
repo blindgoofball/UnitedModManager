@@ -653,7 +653,8 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
     hint: 'Optional. For mods that come with their own install script. Its path inside the folder you unpack into, for example MyMod/install.bat. Only .exe, .bat, .cmd and .ps1 files can be run.',
   });
   const scriptInteractive = choice('checkbox', 'scriptinteractive', 's-script-interactive', 'yes', 'The script opens a window and asks the person questions', true);
-  const zipGroup = el('div', { class: 'group' }, zipAsset.wrap, unpackInto.wrap, createdFolder.wrap, script.wrap, scriptInteractive.wrap);
+  const scriptInTemp = choice('checkbox', 'scriptintemp', 's-script-temp', 'yes', 'Unpack into a temporary folder that is deleted afterwards, so nothing is left in the game folder (the script is the installer)');
+  const zipGroup = el('div', { class: 'group' }, zipAsset.wrap, unpackInto.wrap, createdFolder.wrap, script.wrap, scriptInteractive.wrap, scriptInTemp.wrap);
 
   const workshopId = field('s-workshop', 'Steam Workshop item number', { required: true, hint: 'The number at the end of the item\'s Steam address, after id=.' });
   const workshopGroup = el('div', { class: 'group' }, workshopId.wrap);
@@ -669,7 +670,7 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
     hashSource: hashFile.input.checked ? 'file' : 'digest', hashFile: hashFileName.control.value, interactive: interactive.input.checked,
     selfUpdating: selfUpdating.input.checked, leftoverPath: leftover.control.value, zipAsset: zipAsset.control.value,
     unpackInto: unpackInto.control.value, createdFolder: createdFolder.control.value,
-    scriptPath: script.control.value, scriptInteractive: scriptInteractive.input.checked,
+    scriptPath: script.control.value, scriptInteractive: scriptInteractive.input.checked, scriptInTemp: scriptInTemp.input.checked,
   });
 
   const updateVisibility = (): void => {
@@ -680,10 +681,14 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
     workshopGroup.hidden = kind !== 'workshop';
     newGameGroup.hidden = gameSelect.value !== '';
     hashFileGroup.hidden = !hashFile.input.checked;
+    // A scratch folder is not in the game folder and leaves nothing behind, so these two do not apply.
+    unpackInto.wrap.hidden = scriptInTemp.input.checked;
+    createdFolder.wrap.hidden = scriptInTemp.input.checked;
   };
   for (const k of kinds) k.input.addEventListener('change', updateVisibility);
   hashDigest.input.addEventListener('change', updateVisibility);
   hashFile.input.addEventListener('change', updateVisibility);
+  scriptInTemp.input.addEventListener('change', updateVisibility);
   gameSelect.addEventListener('change', updateVisibility);
   updateVisibility();
 

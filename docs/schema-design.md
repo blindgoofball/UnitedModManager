@@ -217,6 +217,25 @@ code from an archive, it is held to the same standard as running a downloaded in
 - Scripts start in their own folder and get a console window of their own. A `.bat`/`.cmd` is started
   with `call`, and a `.ps1` through PowerShell with its execution policy bypassed for that one file.
 
+### Unpacking into a scratch folder: `{temp}`
+
+An `extract` step's `to` (and the matching `run` step's `path`) may start with `{temp}` instead of a
+normal token. It is a folder made for that one install, with a fresh name each time, under the
+system temp area. Use it for mods whose zip is only an installer package: unpack, run the script,
+leave nothing behind.
+
+- It is allowed only for unpacking and for running a script from it. A copy step, a delete step or a
+  detect rule that uses it is refused, by the schema and again by the engine.
+- The catalog check requires that something runs from every `{temp}` unpack, since the folder is gone
+  afterwards.
+- All the rules for running a script from an archive still apply (verified download, script type,
+  must be one of the files just unpacked).
+- The folder is deleted when the install ends, whether it worked or not. Nothing from it is recorded,
+  so the Library lists no files to remove later. If the script was only launched and the app cannot see
+  it finish, the folder is kept and the result says where it is, so a running installer is not pulled
+  out from under itself.
+- Nothing is backed up first, because the folder is brand new.
+
 Known limit: if the script fails, the files it came with stay where they were unpacked (nothing is
 recorded as installed). There is no automatic rollback yet, and no way yet to run a script when removing.
 

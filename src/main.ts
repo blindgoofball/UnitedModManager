@@ -277,7 +277,7 @@ function toSubmitForm(raw: unknown): SubmitForm | null {
     workshopItemId: s('workshopItemId'), installerAsset: s('installerAsset'), hashSource: r.hashSource === 'file' ? 'file' : 'digest',
     hashFile: s('hashFile'), interactive: b('interactive'), selfUpdating: b('selfUpdating'), leftoverPath: s('leftoverPath'),
     zipAsset: s('zipAsset'), unpackInto: s('unpackInto'), createdFolder: s('createdFolder'),
-    scriptPath: s('scriptPath'), scriptInteractive: b('scriptInteractive'),
+    scriptPath: s('scriptPath'), scriptInteractive: b('scriptInteractive'), scriptInTemp: b('scriptInTemp'),
   };
 }
 

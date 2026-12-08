@@ -60,6 +60,7 @@ function world(opts = {}) {
     platform: 'windows',
     downloadsDir: path.join(root, 'downloads'),
     backupsDir: path.join(root, 'backups'),
+    tempDir: path.join(root, 'scratch'),
     fetch: async (url) => {
       const body = web.get(String(url));
       if (!body) return new Response('not found', { status: 404 });
@@ -267,6 +268,51 @@ test('a script from an unpacked archive is run after unpacking, and what it unpa
   assert.equal(w.ran[0].file, path.join(w.game, 'Mods', 'Mod', 'install.bat'));
   assert.equal(w.ran[0].content.toString(), '@echo off\r\nexit /b 0\r\n', 'it ran the unpacked copy, which existed when it started');
   assert.deepEqual(res.records[0].extracted, [{ baseDir: path.join(w.game, 'Mods'), roots: ['Mod'] }], 'so it can be removed later');
+});
+
+test('unpacking into {temp} runs the script, records nothing to remove, and deletes the scratch folder', async () => {
+  const w = scriptWorld(undefined, '{temp}/Mod/install.bat');
+  w.manifests['mod-a'].methods[0].steps[1].to = '{temp}';
+  const plan = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []);
+  assert.match(plan.steps[1].text, /temporary folder/);
+  assert.match(plan.steps[2].text, /from the temporary folder/);
+  assert.equal(fs.existsSync(plan.tempRoot), false, 'planning makes nothing on disk');
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.equal(w.ran[0].file, path.join(plan.tempRoot, 'Mod', 'install.bat'));
+  assert.equal(fs.existsSync(plan.tempRoot), false, 'scratch folder is gone');
+  assert.deepEqual(res.records[0].extracted, [], 'nothing of the unpack is left to remove later');
+  assert.equal(fs.existsSync(path.join(w.game, 'Mods', 'Mod')), false, 'the game folder is untouched');
+});
+
+test('the {temp} scratch folder is also deleted when the script fails', async () => {
+  const w = scriptWorld({ exitCode: 3, launchedOnly: false }, '{temp}/Mod/install.bat');
+  w.manifests['mod-a'].methods[0].steps[1].to = '{temp}';
+  const plan = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []);
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, false);
+  assert.equal(fs.existsSync(plan.tempRoot), false);
+});
+
+test('an installer we could only launch keeps its {temp} folder, and says so', async () => {
+  const w = scriptWorld({ exitCode: null, launchedOnly: true }, '{temp}/Mod/install.bat');
+  w.manifests['mod-a'].methods[0].steps[1].to = '{temp}';
+  const plan = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []);
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.equal(fs.existsSync(plan.tempRoot), true, 'it may still be running from there');
+  assert.ok(res.notes.some((x) => x.includes(plan.tempRoot)));
+});
+
+test('{temp} is not available outside unpack and run steps', async () => {
+  const w = world();
+  w.manifests['mod-a'] = baseManifest({
+    source: { type: 'workshop', itemId: '1' }, updates: { strategy: 'external' },
+    methods: [{ id: 'm', label: 'M', steps: [{ type: 'copy', from: { url: 'https://site.test/x.xml' }, to: '{temp}/x.xml', backup: true }] }],
+  });
+  w.web.set('https://site.test/x.xml', Buffer.from('X'));
+  // the schema keeps this out of the catalog; the engine refuses it too
+  await assert.rejects(buildInstallPlan(w.input('mod-a', 'm'), w.deps, []), /\{temp\} can only be used/);
 });
 
 test('a script that fails is reported as a script, and nothing is recorded', async () => {

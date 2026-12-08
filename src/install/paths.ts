@@ -15,7 +15,7 @@ export function workshopRoot(gamePath: string, steamAppId?: string): string | nu
 }
 
 /** The folders a manifest path may start from. */
-export function tokenRoots(env: DetectEnv, gamePath: string, steamAppId?: string): Record<string, string> {
+export function tokenRoots(env: DetectEnv, gamePath: string, steamAppId?: string, tempRoot?: string): Record<string, string> {
   const roots: Record<string, string> = {
     game: gamePath,
     home: env.home,
@@ -27,6 +27,8 @@ export function tokenRoots(env: DetectEnv, gamePath: string, steamAppId?: string
   };
   const workshop = workshopRoot(gamePath, steamAppId);
   if (workshop) roots.workshop = workshop;
+  // {temp} is a scratch folder made for one install and deleted when it ends. Only installs pass it.
+  if (tempRoot) roots.temp = tempRoot;
   return roots;
 }
 

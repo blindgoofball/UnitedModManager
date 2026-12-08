@@ -56,6 +56,7 @@ function checkMod(m, { byId }) {
     const downloads = new Map();
     const unpacked = []; // { to, verified } for each unpack step so far
     let lastDownload;
+    const scratchUnpacks = []; // unpack steps into {temp}, each needs a script that runs from it
     for (const s of method.steps) {
       if (s.type === 'download') {
         if (s.asset && m.source.type !== 'github') fail(`method "${method.id}": "asset" downloads need a github source`);
@@ -65,6 +66,7 @@ function checkMod(m, { byId }) {
       if (s.type === 'extract') {
         const source = s.file ? downloads.get(s.file) : lastDownload;
         unpacked.push({ to: s.to, verified: verified(source) });
+        if (s.to === '{temp}' || s.to.startsWith('{temp}/')) scratchUnpacks.push(s.to);
       }
       if (s.type === 'run' && s.file && s.path) fail(`method "${method.id}": a run step takes either "file" or "path", not both`);
       if (s.type === 'run' && s.path) {
@@ -82,6 +84,12 @@ function checkMod(m, { byId }) {
         else if (!verified(d[1])) {
           fail(`method "${method.id}": "${s.file}" is run after download, so the download needs sha256, sha256Asset or githubDigest`);
         }
+      }
+    }
+    // {temp} is deleted when the install ends, so unpacking there only makes sense to run something from it.
+    for (const to of scratchUnpacks) {
+      if (!method.steps.some((s) => s.type === 'run' && s.path && s.path.startsWith(to + '/'))) {
+        fail(`method "${method.id}": "${to}" is a temporary folder that is deleted afterwards, so a run step must start a script from it`);
       }
     }
   }
