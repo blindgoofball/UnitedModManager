@@ -1,8 +1,9 @@
 import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createAccountStore } from './account';
 import { catalogInfo, initCatalog, loadAllManifests, loadGames, loadIndex, loadManifest, modSchemaProblems, refreshCatalog, REPO_URL } from './catalog';
 import { currentEnv } from './detect';
 import { getRelease, getReleaseWithAssets } from './github';
@@ -12,7 +13,7 @@ import { detectPresence } from './install/presence';
 import { needsConsoleWindow, runInConsoleWindow } from './install/run-installer';
 import { readInstalled, upsertRecords, writeInstalled } from './installed';
 import { getLibrary, resolveGames } from './library';
-import { getRatings, getReviews, reviewsBaseUrl, ReviewsDeps } from './reviews';
+import { adminDeleteReview, deleteMyReview, getMyReview, getRatings, getReviews, reviewsBaseUrl, ReviewsDeps, setMyReview, WriteDeps } from './reviews';
 import { readSettings, writeSettings } from './settings';
 import { buildSubmission, checkSubmission, githubNewFileUrl, SubmitDeps } from './submit';
 import { computeStatus } from './updates';
@@ -392,6 +393,23 @@ ipcMain.handle('games:clear-folder', (_e, gameId: unknown): boolean => {
   return true;
 });
 const reviewsDeps = (): ReviewsDeps => ({ fetch, baseUrl: reviewsBaseUrl(), cacheFile: userData('ratings-cache.json') });
+const account = createAccountStore({
+  fetch,
+  baseUrl: reviewsBaseUrl(),
+  file: userData('account.json'),
+  secure: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) },
+});
+const writeDeps = (): WriteDeps => ({ ...reviewsDeps(), token: () => account.token(), expire: () => account.expire() });
+ipcMain.handle('account:status', () => account.status());
+ipcMain.handle('account:sign-in', (_e, username: unknown, password: unknown) => account.signIn(username, password));
+ipcMain.handle('account:sign-out', () => {
+  account.signOut();
+  return account.status();
+});
+ipcMain.handle('reviews:mine', (_e, modId: unknown) => getMyReview(modId, writeDeps()));
+ipcMain.handle('reviews:set', (_e, modId: unknown, rating: unknown, text: unknown) => setMyReview(modId, rating, text, writeDeps()));
+ipcMain.handle('reviews:delete', (_e, modId: unknown) => deleteMyReview(modId, writeDeps()));
+ipcMain.handle('reviews:admin-delete', (_e, modId: unknown, reviewId: unknown) => adminDeleteReview(modId, reviewId, writeDeps()));
 ipcMain.handle('reviews:ratings', () => getRatings(reviewsDeps()));
 ipcMain.handle('reviews:get', (_e, modId: unknown, offset: unknown) => getReviews(modId, offset, reviewsDeps()));
 ipcMain.handle('app:open-external', async (_e, url: unknown) => {
@@ -402,6 +420,7 @@ ipcMain.handle('app:open-external', async (_e, url: unknown) => {
 
 app.whenReady().then(() => {
   initCatalog(app.getPath('userData'));
+  account.load();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

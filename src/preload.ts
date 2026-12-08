@@ -26,6 +26,13 @@ const api: UmmApi = {
     return () => void ipcRenderer.removeListener('catalog:changed', handler);
   },
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+  getAccount: () => ipcRenderer.invoke('account:status'),
+  signIn: (username, password) => ipcRenderer.invoke('account:sign-in', username, password),
+  signOut: () => ipcRenderer.invoke('account:sign-out'),
+  getMyReview: (modId) => ipcRenderer.invoke('reviews:mine', modId),
+  setMyReview: (modId, rating, text) => ipcRenderer.invoke('reviews:set', modId, rating, text),
+  deleteMyReview: (modId) => ipcRenderer.invoke('reviews:delete', modId),
+  adminDeleteReview: (modId, reviewId) => ipcRenderer.invoke('reviews:admin-delete', modId, reviewId),
   getRatings: () => ipcRenderer.invoke('reviews:ratings'),
   getReviews: (modId, offset) => ipcRenderer.invoke('reviews:get', modId, offset),
 };

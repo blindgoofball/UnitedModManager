@@ -2,7 +2,7 @@
 // renderer has no CommonJS `exports`, so a compiled module would fail to load.
 // Shared types live in ../types.d.ts as globals.
 
-type ViewName = 'home' | 'library' | 'browse' | 'detail' | 'install' | 'submit';
+type ViewName = 'home' | 'library' | 'browse' | 'detail' | 'install' | 'submit' | 'account';
 type Child = Node | string | null | undefined | false;
 
 interface ShowOptions {
@@ -418,32 +418,171 @@ async function showDetail(token: number, opts: ShowOptions): Promise<void> {
     const url = m.homepage;
     v.body.append(actionButton('Open homepage in your browser', 'homepage', () => void window.umm.openExternal(url)));
   }
-  reviewsSection(v.body, m.id, token);
+  reviewsSection(v.body, m.id, token, from, opts.openerKey);
   focusKey(opts.focusKey);
 }
 
 // ---------- Ratings and reviews ----------
 
-function reviewItem(r: ReviewItem): HTMLLIElement {
+/** A question with two buttons, in place of the button that was pressed. Cancelling puts the keyboard back where it was. */
+function confirmRow(question: string, yesLabel: string, noLabel: string, onYes: () => void, onNo: () => void): HTMLElement {
+  const no = actionButton(noLabel, 'confirm-no', onNo);
+  const yes = actionButton(yesLabel, 'confirm-yes', onYes);
+  const row = el('div', { class: 'confirm', role: 'group', 'aria-label': question }, el('p', {}, question), yes, ' ', no);
+  queueMicrotask(() => no.focus()); // the safe choice is the one the keyboard lands on
+  return row;
+}
+
+function reviewItem(r: ReviewItem, modId: string, me: AccountInfo, onRemoved: (message: string) => void): HTMLLIElement {
   const when = el('span', {}, 'on ', timeEl(r.created));
+  const yours = me.signedIn && me.username?.toLowerCase() === r.username.toLowerCase();
   const parts: Child[] = [
-    el('p', { class: 'review-head' }, starsEl(r.rating), ' ', el('strong', {}, `${r.rating} out of 5`), ` by ${r.username} `, when, r.edited ? el('span', { class: 'muted' }, ' (edited)') : null),
+    el('p', { class: 'review-head' }, starsEl(r.rating), ' ', el('strong', {}, `${r.rating} out of 5`), ` by ${r.username}`, yours ? ' (you)' : '', ' ', when, r.edited ? el('span', { class: 'muted' }, ' (edited)') : null),
   ];
   // The text is set as text, never as HTML, because anyone with an account wrote it.
   if (r.text) parts.push(el('p', { class: 'review-text' }, r.text));
-  return el('li', {}, ...parts);
+  const li = el('li', {}, ...parts);
+  // Admins can remove other people's reviews. (People remove their own in the form above the list.)
+  if (me.admin && !yours) {
+    const slot = el('div', { class: 'review-actions' });
+    const askButton = (): HTMLButtonElement =>
+      actionButton('Delete this review', `delete-review-${r.id}`, () => {
+        slot.replaceChildren(
+          confirmRow(`Delete the review by ${r.username}? This cannot be undone.`, 'Yes, delete it', 'Keep it', async () => {
+            const res = await window.umm.adminDeleteReview(modId, r.id).catch((): ReviewActionResult => ({ ok: false, error: 'That could not be done right now.' }));
+            if (res.ok) onRemoved(`The review by ${r.username} was deleted.`);
+            else slot.replaceChildren(el('p', { role: 'alert' }, res.error), askButton());
+          }, () => {
+            const b = askButton();
+            slot.replaceChildren(b);
+            b.focus();
+          }),
+        );
+      }, `Delete the review by ${r.username}`);
+    slot.append(askButton());
+    li.append(slot);
+  }
+  return li;
+}
+
+/** Stars chosen with radio buttons, and text that is optional. `existing` is this person's review so far, if any. */
+function reviewForm(modId: string, existing: ReviewItem | null, onSaved: (message: string) => void, onSignedOut: () => void): HTMLElement {
+  const group = el('fieldset', {}, el('legend', {}, existing ? 'Change your rating' : 'Your rating'));
+  const radios: HTMLInputElement[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const c = choice('radio', 'my-rating', `my-rating-${i}`, String(i), plural(i, 'star', 'stars'), existing?.rating === i);
+    radios.push(c.input);
+    group.append(c.wrap);
+  }
+  const textField = field('my-review', 'Your review (optional)', { rows: 5, hint: 'Up to 2000 characters. What worked, and what did not?' });
+  const area = textField.control as HTMLTextAreaElement;
+  area.maxLength = 2000;
+  area.value = existing?.text ?? '';
+  const message = el('p', { role: 'status', class: 'status' });
+  const actions = el('div', { class: 'review-actions' });
+
+  const busy = (on: boolean): void => {
+    for (const b of actions.querySelectorAll('button')) b.disabled = on;
+  };
+  const save = actionButton(existing ? 'Update my review' : 'Save my review', 'review-save', async () => {
+    const picked = radios.find((r) => r.checked);
+    if (!picked) {
+      message.textContent = 'Choose a rating from 1 to 5 stars first.';
+      radios[0].focus();
+      return;
+    }
+    busy(true);
+    message.textContent = 'Saving…';
+    const res = await window.umm.setMyReview(modId, Number(picked.value), area.value).catch((): ReviewActionResult => ({ ok: false, error: 'That could not be saved right now.' }));
+    if (res.ok) return onSaved(existing ? 'Your review was updated.' : 'Your review was saved.');
+    busy(false);
+    if (res.signedOut) return onSignedOut();
+    message.textContent = res.error;
+  });
+  save.classList.add('primary');
+  actions.append(save);
+
+  if (existing) {
+    const askDelete = (): HTMLButtonElement =>
+      actionButton('Delete my review', 'review-delete', () => {
+        actions.replaceChildren(
+          confirmRow('Delete your review of this mod? This cannot be undone.', 'Yes, delete it', 'Keep it', async () => {
+            const res = await window.umm.deleteMyReview(modId).catch((): ReviewActionResult => ({ ok: false, error: 'That could not be done right now.' }));
+            if (res.ok) return onSaved('Your review was deleted.');
+            if (res.signedOut) return onSignedOut();
+            actions.replaceChildren(save, ' ', askDelete());
+            message.textContent = res.error;
+          }, () => {
+            const b = askDelete();
+            actions.replaceChildren(save, ' ', b);
+            b.focus();
+          }),
+        );
+      });
+    actions.append(' ', askDelete());
+  }
+  return el('div', {}, group, textField.wrap, actions, message);
 }
 
 /** Adds the ratings and reviews of one mod to the page, and fills them in when they arrive. */
-function reviewsSection(body: HTMLElement, modId: string, token: number): void {
+function reviewsSection(body: HTMLElement, modId: string, token: number, from: ViewName, openerKey?: string): void {
   const heading = el('h2', {}, 'Ratings and reviews');
   const status = el('p', { role: 'status', class: 'status' }, 'Loading reviews…');
   const summaryEl = el('div');
+  const yours = el('div');
   const list = el('ul', { class: 'cards reviews' });
   const more = el('div');
-  body.append(heading, status, summaryEl, list, more);
+  body.append(heading, status, summaryEl, yours, list, more);
 
+  let account: AccountInfo = { signedIn: false, registerUrl: '', forgotUrl: '' };
   let shown = 0;
+
+  /** The person's own review: a form when signed in, otherwise a way to sign in. */
+  async function renderYours(focusAfter = false): Promise<void> {
+    const h3 = el('h3', { tabindex: '-1' }, 'Your review');
+    if (!account.signedIn) {
+      yours.replaceChildren(
+        h3,
+        el('p', {}, account.expired ? 'Your sign-in has expired. Sign in again to rate this mod.' : 'Sign in to rate and review this mod. Reading reviews needs no account.'),
+        actionButton('Go to the Account page', 'reviews-signin', () => void show('account', { modId, from, openerKey })),
+      );
+      return;
+    }
+    const mine = await window.umm.getMyReview(modId).catch((): ReviewActionResult => ({ ok: false, error: 'Your review could not be loaded right now.' }));
+    if (token !== renderToken) return;
+    if (!mine.ok && mine.signedOut) {
+      account = await window.umm.getAccount().catch(() => account);
+      return void renderYours(focusAfter);
+    }
+    if (!mine.ok) {
+      yours.replaceChildren(h3, el('p', {}, mine.error), actionButton('Try again', 'review-retry', () => void renderYours(true)));
+      return;
+    }
+    yours.replaceChildren(
+      h3,
+      el('p', { class: 'muted' }, `Signed in as ${account.username}.`),
+      reviewForm(modId, mine.review, (m) => void reloadAll(m), () => void signedOutMidway()),
+    );
+    if (focusAfter) h3.focus();
+  }
+
+  async function signedOutMidway(): Promise<void> {
+    account = await window.umm.getAccount().catch(() => ({ signedIn: false, expired: true, registerUrl: '', forgotUrl: '' }));
+    await renderYours(true);
+    status.textContent = 'Your sign-in has expired.';
+  }
+
+  /** Reloads the summary, the list and the person's own review, then says what happened. */
+  async function reloadAll(announceText: string): Promise<void> {
+    list.replaceChildren();
+    more.replaceChildren();
+    shown = 0;
+    await Promise.all([load(true), renderYours()]);
+    if (token !== renderToken) return;
+    status.textContent = announceText;
+    yours.querySelector<HTMLElement>('h3')?.focus();
+  }
+
   /** Returns where in the list the reviews just added start. */
   async function load(first: boolean): Promise<number> {
     const res = await window.umm.getReviews(modId, shown).catch(() => ({ ok: false as const, error: 'Reviews could not be loaded right now.' }));
@@ -467,7 +606,7 @@ function reviewsSection(body: HTMLElement, modId: string, token: number): void {
         summaryEl.replaceChildren(el('p', {}, summary.average !== null ? starsEl(summary.average) : null, ' ', el('strong', {}, ratingText({ average: summary.average ?? 0, count: summary.count }))), dist);
       }
     }
-    for (const r of reviews) list.append(reviewItem(r));
+    for (const r of reviews) list.append(reviewItem(r, modId, account, (m) => void reloadAll(m)));
     const before = shown;
     shown += reviews.length;
     if (!first && reviews.length > 0) status.textContent = `${plural(reviews.length, 'more review', 'more reviews')} shown.`;
@@ -481,7 +620,13 @@ function reviewsSection(body: HTMLElement, modId: string, token: number): void {
     }
     return before;
   }
-  void load(true);
+
+  // Who is signed in decides what the list and the form look like, so ask first, then load both.
+  void (async () => {
+    account = await window.umm.getAccount().catch(() => account);
+    if (token !== renderToken) return;
+    await Promise.all([load(true), renderYours()]);
+  })();
 }
 
 function installSection(v: { status: HTMLElement; body: HTMLElement }, detail: ModDetail, from: ViewName, openerKey?: string): void {
@@ -872,6 +1017,73 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
   focusKey(opts.focusKey);
 }
 
+// ---------- Account ----------
+
+async function showAccount(token: number, opts: ShowOptions): Promise<void> {
+  // Opened from a mod's page, this has a way back to it.
+  const back = opts.modId
+    ? actionButton('Back to the mod', 'back', () => void show('detail', { modId: opts.modId, from: opts.from, openerKey: opts.openerKey }))
+    : undefined;
+  const v = skeleton('Account', back);
+  v.status.textContent = 'Checking your sign-in…';
+  const acct = await window.umm.getAccount().catch(() => null);
+  if (token !== renderToken) return;
+  v.status.textContent = opts.message ?? '';
+  if (!acct) {
+    v.status.textContent = 'Could not check your account. Try again in a little while.';
+    return;
+  }
+
+  if (acct.signedIn) {
+    v.body.append(el('p', {}, `You are signed in as ${acct.username}.`));
+    if (acct.admin) v.body.append(el('p', {}, 'This account can delete other people’s reviews.'));
+    if (acct.unverified) v.body.append(el('p', { class: 'muted' }, 'The website could not be reached just now, so this has not been confirmed.'));
+    if (acct.remembered === false) v.body.append(el('p', { class: 'muted' }, 'This computer cannot keep your sign-in safely, so you will need to sign in again the next time you open the app.'));
+    v.body.append(
+      el('p', { class: 'muted' }, 'Your password is never kept by this app. Changing your password on the website signs this app out.'),
+      actionButton('Sign out', 'sign-out', () => {
+        void window.umm.signOut().then(() => show('account', { message: 'You are signed out.', from: opts.from, modId: opts.modId, openerKey: opts.openerKey }));
+      }),
+    );
+    return void focusKey(opts.focusKey);
+  }
+
+  v.body.append(el('p', {}, 'Sign in with your Nibble Nerds account to rate and review mods. Reading ratings and reviews needs no account.'));
+  if (acct.expired) v.body.append(el('p', { class: 'notice', role: 'alert' }, 'Your saved sign-in is no longer valid, for example because the password was changed. Please sign in again.'));
+
+  const userField = field('acct-user', 'User name', { required: true });
+  const passField = field('acct-pass', 'Password', { required: true, type: 'password' });
+  userField.control.setAttribute('autocomplete', 'username');
+  passField.control.setAttribute('autocomplete', 'current-password');
+  const message = el('p', { role: 'status', class: 'status' });
+  const submit = el('button', { type: 'submit', class: 'action primary', 'data-key': 'sign-in' }, 'Sign in');
+  const form = el('form', { 'aria-label': 'Sign in' }, userField.wrap, passField.wrap, submit, message);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const username = (userField.control as HTMLInputElement).value;
+    const password = (passField.control as HTMLInputElement).value;
+    submit.disabled = true;
+    message.textContent = 'Signing in…';
+    void window.umm.signIn(username, password).then((res) => {
+      (passField.control as HTMLInputElement).value = ''; // never leave it sitting in the page
+      if (token !== renderToken) return;
+      if (res.ok) return void show('account', { message: `Signed in as ${res.account.username}.`, from: opts.from, modId: opts.modId, openerKey: opts.openerKey });
+      submit.disabled = false;
+      message.textContent = res.error;
+      (passField.control as HTMLInputElement).focus();
+    });
+  });
+  v.body.append(
+    form,
+    el('h2', {}, 'No account yet, or forgot your password?'),
+    el('p', {}, 'Accounts are made and managed on the Nibble Nerds website.'),
+    actionButton('Create an account on the website', 'register', () => void window.umm.openExternal(acct.registerUrl)),
+    ' ',
+    actionButton('Reset your password on the website', 'forgot', () => void window.umm.openExternal(acct.forgotUrl)),
+  );
+  if (!focusKey(opts.focusKey)) userField.control.focus();
+}
+
 // ---------- navigation ----------
 
 async function show(view: ViewName, opts: ShowOptions = {}): Promise<void> {
@@ -883,6 +1095,7 @@ async function show(view: ViewName, opts: ShowOptions = {}): Promise<void> {
   else if (view === 'browse') await showBrowse(token, opts);
   else if (view === 'install') await showInstall(token, opts);
   else if (view === 'submit') await showSubmit(token, opts);
+  else if (view === 'account') await showAccount(token, opts);
   else await showDetail(token, opts);
 }
 

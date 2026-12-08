@@ -136,3 +136,90 @@ test('reviews: a bad mod id never reaches the network, and failures give a plain
   const broken = await rv.getReviews('m', 0, deps(fake(() => json({ nope: true })).f));
   assert.equal(broken.ok, false);
 });
+
+// ---------- writing ----------
+const writeDeps = (f, token = 'tok'.repeat(20)) => {
+  const state = { expired: 0 };
+  return { state, deps: { fetch: f, baseUrl: BASE, token: () => token ?? undefined, expire: () => { state.expired++; token = undefined; } } };
+};
+const reviewJson = { id: 3, modId: 'm', username: 'alice', rating: 4, text: 'ok', created: '2026-12-08 23:26:06', edited: null };
+
+test('writing: the token goes in a header, the body is what was typed, and the answer is cleaned', async () => {
+  const { f, calls } = fake(() => json({ review: reviewJson }));
+  const { deps: d } = writeDeps(f);
+  const res = await rv.setMyReview('united-minecraft', 4, '  Works well  ', d);
+  assert.equal(res.ok, true);
+  assert.equal(res.review.rating, 4);
+  assert.equal(calls[0].url, `${BASE}/api/mods/united-minecraft/review`);
+  assert.equal(calls[0].init.method, 'PUT');
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${'tok'.repeat(20)}`);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { rating: 4, text: 'Works well' });
+  assert.ok(!calls[0].url.includes('tok'), 'never in the address');
+});
+
+test('writing: nothing is sent without a sign-in, or with input the website would refuse', async () => {
+  const { f, calls } = fake(() => json({ review: reviewJson }));
+  const { deps: signedOut } = writeDeps(f, null);
+  for (const run of [
+    () => rv.setMyReview('m', 4, 'x', signedOut), () => rv.getMyReview('m', signedOut), () => rv.deleteMyReview('m', signedOut), () => rv.adminDeleteReview('m', 3, signedOut),
+  ]) {
+    const r = await run();
+    assert.equal(r.ok, false);
+    assert.equal(r.signedOut, true);
+  }
+  const { deps: d } = writeDeps(f);
+  for (const bad of [0, 6, 2.5, '4', null, NaN, true]) assert.equal((await rv.setMyReview('m', bad, '', d)).ok, false, String(bad));
+  assert.equal((await rv.setMyReview('m', 4, 'x'.repeat(2001), d)).ok, false);
+  assert.equal((await rv.setMyReview('Bad Id', 4, '', d)).ok, false);
+  assert.equal((await rv.deleteMyReview('../x', d)).ok, false);
+  for (const bad of [0, -1, 1.5, '3', null]) assert.equal((await rv.adminDeleteReview('m', bad, d)).ok, false, String(bad));
+  assert.equal(calls.length, 0);
+});
+
+test('writing: text is optional', async () => {
+  const { f, calls } = fake(() => json({ review: { ...reviewJson, text: '' } }));
+  const res = await rv.setMyReview('m', 5, undefined, writeDeps(f).deps);
+  assert.equal(res.ok, true);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { rating: 5, text: '' });
+});
+
+test('writing: a rejected token signs the app out, and says so', async () => {
+  const { f } = fake(() => json({ error: 'invalid' }, 401));
+  const { deps: d, state } = writeDeps(f);
+  const res = await rv.setMyReview('m', 4, '', d);
+  assert.deepEqual([res.ok, res.signedOut], [false, true]);
+  assert.equal(state.expired, 1);
+});
+
+test('writing: plain-words messages for slow-down, offline, bad input and server trouble', async () => {
+  const run = async (handler) => rv.setMyReview('m', 4, '', writeDeps(fake(handler).f).deps);
+  assert.match((await run(() => json({ error: 'slow_down' }, 429))).error, /lot of changes/);
+  assert.match((await run(() => { throw new Error('offline'); })).error, /Could not reach/);
+  assert.equal((await run(() => json({ error: 'bad_request', message: 'The rating must be a whole number from 1 to 5.' }, 400))).error, 'The rating must be a whole number from 1 to 5.');
+  assert.match((await run(() => json({ error: 'bad_request', message: 'x'.repeat(500) }, 400))).error, /could not be done/, 'a long server message is not shown');
+  assert.match((await run(() => json({}, 500))).error, /could not be done/);
+  assert.match((await run(() => json({ review: { id: 'x' } }))).error, /could not read/);
+});
+
+test('reading and deleting your own review', async () => {
+  const mine = fake(() => json({ review: reviewJson }));
+  assert.equal((await rv.getMyReview('m', writeDeps(mine.f).deps)).review.username, 'alice');
+  assert.equal(mine.calls[0].init.method, 'GET');
+  const none = fake(() => json({ review: null }));
+  assert.deepEqual(await rv.getMyReview('m', writeDeps(none.f).deps), { ok: true, review: null });
+
+  const del = fake(() => json({ deleted: true }));
+  assert.equal((await rv.deleteMyReview('m', writeDeps(del.f).deps)).ok, true);
+  assert.equal(del.calls[0].init.method, 'DELETE');
+  assert.equal(del.calls[0].url, `${BASE}/api/mods/m/review`);
+});
+
+test('an admin deleting another person\'s review', async () => {
+  const ok = fake(() => json({ deleted: true }));
+  assert.equal((await rv.adminDeleteReview('m', 9, writeDeps(ok.f).deps)).ok, true);
+  assert.equal(ok.calls[0].url, `${BASE}/api/mods/m/reviews/9`);
+  assert.equal((await rv.adminDeleteReview('m', 9, writeDeps(fake(() => json({}, 404)).f).deps)).ok, true, 'already gone is fine');
+  const refused = await rv.adminDeleteReview('m', 9, writeDeps(fake(() => json({ error: 'forbidden' }, 403)).f).deps);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /not allowed/);
+});

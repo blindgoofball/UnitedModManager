@@ -17,6 +17,12 @@ edges, and please report them.
 - **Ratings and reviews**: each mod's page shows its average rating out of 5 and what people wrote, from
   the Nibble Nerds website. Reading needs no account, and nothing about you is sent. If the website can't
   be reached, the last ratings the app saw are shown and marked as possibly out of date.
+- **Account and your own reviews**: sign in on the Account page with your Nibble Nerds account to rate a
+  mod from 1 to 5 stars, with optional written text. You can change or delete your own review at any time.
+  Accounts are created and managed on the website. Your password is sent once to the website's sign-in
+  and never kept; the app keeps only a sign-in token, encrypted with your operating system's secure
+  storage (if the computer can't do that, you sign in again each time). Changing your password on the
+  website signs the app out. Admin accounts can delete other people's reviews.
 - **Library**: the games found on your computer and the mods for them. Games are found through
   Steam or their usual folders. For anything else, you choose the folder yourself.
 - **Install**: you review a plain-language list of exactly what will happen before anything runs.

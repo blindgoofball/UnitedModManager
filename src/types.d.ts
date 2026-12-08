@@ -316,6 +316,26 @@ interface ReviewsPage {
   total: number;
 }
 
+/** Who is signed in to the Nibble Nerds account. The secret token never reaches the page. */
+interface AccountInfo {
+  signedIn: boolean;
+  username?: string;
+  /** May delete other people's reviews. */
+  admin?: boolean;
+  /** The website no longer accepts the saved sign-in (for example after a password change). */
+  expired?: boolean;
+  /** The website could not be reached to confirm it, so this is what was last known. */
+  unverified?: boolean;
+  /** The sign-in is kept for next time. False means it lasts only until the app closes. */
+  remembered?: boolean;
+  registerUrl: string;
+  forgotUrl: string;
+}
+
+type ReviewActionResult =
+  | { ok: true; review: ReviewItem | null }
+  | { ok: false; error: string; /** Sign-in is needed (or has lapsed). */ signedOut?: boolean };
+
 interface UmmApi {
   listMods(): Promise<ModSummary[]>;
   getMod(id: string): Promise<ModDetail | null>;
@@ -336,6 +356,13 @@ interface UmmApi {
   /** Called when a newer mod list has been downloaded and is now in use. */
   onCatalogChanged(listener: () => void): () => void;
   openExternal(url: string): Promise<boolean>;
+  getAccount(): Promise<AccountInfo>;
+  signIn(username: string, password: string): Promise<{ ok: true; account: AccountInfo } | { ok: false; error: string }>;
+  signOut(): Promise<AccountInfo>;
+  getMyReview(modId: string): Promise<ReviewActionResult>;
+  setMyReview(modId: string, rating: number, text: string): Promise<ReviewActionResult>;
+  deleteMyReview(modId: string): Promise<ReviewActionResult>;
+  adminDeleteReview(modId: string, reviewId: number): Promise<ReviewActionResult>;
   getRatings(): Promise<RatingsResult>;
   getReviews(modId: string, offset: number): Promise<{ ok: true; page: ReviewsPage } | { ok: false; error: string }>;
 }

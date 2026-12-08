@@ -50,6 +50,10 @@ h1:focus { outline: none; }
 .stars { color: var(--accent); letter-spacing: .1em; }
 .rating { margin: .35rem 0; }
 .review-head { font-size: .95rem; }
+.review-actions, .confirm { margin: .5rem 0; }
+.confirm { padding: .5rem .75rem; border: 2px solid var(--border); border-radius: 6px; }
+.confirm p { margin: 0 0 .25rem; font-weight: 600; }
+form .status { margin-top: .5rem; }
 ul.distribution { margin: .25rem 0 .5rem; padding-left: 1.25rem; }
 ul.reviews li:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 
