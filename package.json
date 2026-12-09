@@ -25,7 +25,8 @@
   "dependencies": {
     "adm-zip": "^0.6.1",
     "ajv": "^8.20.0",
-    "ajv-formats": "^3.0.1"
+    "ajv-formats": "^3.0.1",
+    "electron-updater": "^6.8.11"
   },
   "build": {
     "appId": "com.nibblenerds.unitedmodmanager",
@@ -66,6 +67,12 @@
       "deleteAppDataOnUninstall": false,
       "artifactName": "United-Mod-Manager-Setup-${version}.exe"
     },
-    "publish": null
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "blindgoofball",
+        "repo": "UnitedModManager"
+      }
+    ]
   }
 }

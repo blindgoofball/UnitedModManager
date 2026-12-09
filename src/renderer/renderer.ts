@@ -111,11 +111,107 @@ function detailButton(mod: { id: string; name: string }, from: ViewName): HTMLBu
   return actionButton('View details', key, () => openDetail(mod.id, from, key), `View details for ${mod.name}`);
 }
 
+// ---------- Updating the app itself ----------
+
+let appUpdate: AppUpdateState | null = null;
+let appUpdateBox: HTMLElement | null = null; // the section on the Home page, while it is showing
+let appUpdateAsked = false; // did the person ask for this check? Only then is "up to date" worth saying
+let appUpdateSaid = ''; // the last thing said aloud, so the same news is not read twice
+let appUpdateQuarter = -1;
+
+/** What the page says for each stage, and the one button that moves it on. */
+function appUpdateView(s: AppUpdateState): { text: string; button?: { label: string; run: () => void } } {
+  const ask = (run: () => Promise<AppUpdateState>) => () => {
+    appUpdateAsked = true;
+    void run().then(setAppUpdate);
+  };
+  switch (s.phase) {
+    case 'checking':
+      return { text: 'Checking for a newer version…' };
+    case 'available':
+      return {
+        text: `Version ${s.latest} is available. You have version ${s.current}.`,
+        button: { label: `Download version ${s.latest}`, run: ask(() => window.umm.downloadAppUpdate()) },
+      };
+    case 'downloading':
+      return { text: `Downloading version ${s.latest}: ${s.percent ?? 0} percent.` };
+    case 'ready':
+      return {
+        text: `Version ${s.latest ?? 'update'} is downloaded and ready. Installing closes the app and opens it again.`,
+        button: { label: 'Restart and install', run: () => void window.umm.installAppUpdate() },
+      };
+    case 'error':
+      return {
+        text:
+          s.during === 'download'
+            ? 'The update could not be downloaded. Check your internet connection and try again.'
+            : 'Could not check for a newer version. Check your internet connection and try again.',
+        button: { label: 'Try again', run: ask(() => window.umm.checkAppUpdate()) },
+      };
+    default:
+      return {
+        text: `United Mod Manager ${s.current} is the newest version.`,
+        button: { label: 'Check for updates', run: ask(() => window.umm.checkAppUpdate()) },
+      };
+  }
+}
+
+function setAppUpdate(s: AppUpdateState): void {
+  appUpdate = s;
+  // Say aloud only what changes the picture; progress only every quarter, so a screen reader is not flooded.
+  let say = '';
+  if (s.phase === 'available') say = `Version ${s.latest} of United Mod Manager is available. Open Home to download it.`;
+  else if (s.phase === 'ready') say = 'The update is downloaded. Open Home to restart and install it.';
+  else if (s.phase === 'error') say = appUpdateView(s).text;
+  else if (s.phase === 'none' && appUpdateAsked) say = appUpdateView(s).text;
+  else if (s.phase === 'checking' && appUpdateAsked) say = 'Checking for a newer version.';
+  else if (s.phase === 'downloading') {
+    const q = Math.floor((s.percent ?? 0) / 25);
+    if (q !== appUpdateQuarter) say = `Downloading the update: ${q * 25} percent.`;
+    appUpdateQuarter = q;
+  }
+  if (s.phase !== 'downloading') appUpdateQuarter = -1;
+  if (s.phase !== 'checking' && s.phase !== 'downloading') appUpdateAsked = false;
+  if (say && say !== appUpdateSaid) announce(say);
+  appUpdateSaid = say || appUpdateSaid;
+  if (s.phase === 'idle' || s.phase === 'none') appUpdateSaid = '';
+  renderAppUpdate();
+}
+
+/** Fills the Home page's update section; keeps keyboard focus on the button if it was there. */
+function renderAppUpdate(): void {
+  const box = appUpdateBox;
+  if (!box || !box.isConnected || !appUpdate || appUpdate.phase === 'unsupported') return;
+  const view = appUpdateView(appUpdate);
+  // Progress only changes the words, so the box (and keyboard focus inside it) stays as it is.
+  const shown = box.querySelector<HTMLElement>('p[data-phase="downloading"]');
+  if (appUpdate.phase === 'downloading' && shown) {
+    shown.textContent = view.text;
+    return;
+  }
+  const hadFocus = box.contains(document.activeElement);
+  // The text can take focus, so pressing a button that goes away does not drop focus to the page top.
+  const text = el('p', { tabindex: '-1', 'data-phase': appUpdate.phase }, view.text);
+  box.replaceChildren(el('h2', {}, 'App updates'), text);
+  let target: HTMLElement = text;
+  if (view.button) {
+    target = actionButton(view.button.label, 'appupdate', view.button.run);
+    box.append(target);
+  }
+  if (hadFocus) target.focus();
+}
+
 // ---------- Home ----------
 
 async function showHome(token: number, opts: ShowOptions): Promise<void> {
   const v = skeleton('Home');
   v.body.append(el('p', {}, 'The newest releases and updates for accessibility mods.'));
+  appUpdateBox = el('section', { class: 'app-update' });
+  v.body.append(appUpdateBox);
+  void window.umm.getAppUpdate().then((s) => {
+    appUpdate = s;
+    renderAppUpdate();
+  });
   v.status.textContent = 'Loading recent releases…';
 
   const feed = await window.umm.getFeed(opts.force === true).catch(() => null);
@@ -1109,6 +1205,7 @@ async function refreshUpdateCount(): Promise<void> {
 
 async function init(): Promise<void> {
   // Listen before anything else loads, so a newer mod list that arrives early is not missed.
+  window.umm.onAppUpdate(setAppUpdate);
   window.umm.onCatalogChanged(() => {
     void window.umm.listMods().then((mods) => {
       catalog = mods;

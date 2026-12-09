@@ -74,6 +74,21 @@ To publish a build: set `version` in `package.json`, commit, then push a matchin
 its SHA-256, to a **draft** release that you look over and publish by hand. The icon is a plain
 placeholder; replace `build/icon.ico` and `build/icon.png` (or run `npm run icon` to redraw it).
 
+### Updating the app
+
+An installed copy looks for a newer version a few seconds after it starts, and the Home page has an
+"App updates" section with a button to check again. It reads `latest.yml` from the newest published
+release of this repository, so **publishing the draft release is what offers the update**. The app
+never downloads, installs, or restarts by itself: it says a version is available, downloads only when
+you press the button, and installs only when you press "Restart and install". The download is checked
+against the hash in `latest.yml` before it is used. Running from source (`npm start`) never checks.
+The installer is not code-signed, so the hash only protects against a damaged download; it does not
+prove who published it.
+
+To test it without publishing: put a newer build's `latest.yml` and installer in a folder, serve it
+(not on port 5060 or 5061, which Chromium blocks), and start an installed or packaged copy with
+`UMM_UPDATE_URL` set to that address (`http` or `https`).
+
 Other useful commands:
 
 ```powershell

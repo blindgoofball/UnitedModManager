@@ -4,6 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } fr
 import * as fs from 'fs';
 import * as path from 'path';
 import { createAccountStore } from './account';
+import { createAppUpdater, UpdaterLike } from './appupdate';
 import { catalogInfo, initCatalog, loadAllManifests, loadGames, loadIndex, loadManifest, modSchemaProblems, refreshCatalog, REPO_URL } from './catalog';
 import { currentEnv } from './detect';
 import { getRelease, getReleaseWithAssets } from './github';
@@ -314,7 +315,11 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // Look for a newer mod list once the page is listening, so it does not miss the "changed" message.
-  win.webContents.once('did-finish-load', () => void refreshCatalogAndNotify());
+  win.webContents.once('did-finish-load', () => {
+    void refreshCatalogAndNotify();
+    // A quiet look for a newer app a few seconds after start; the page only says something if one exists.
+    setTimeout(() => void appUpdater.check(), 5000);
+  });
   void win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
@@ -400,6 +405,26 @@ const account = createAccountStore({
   secure: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) },
 });
 const writeDeps = (): WriteDeps => ({ ...reviewsDeps(), token: () => account.token(), expire: () => account.expire() });
+// Updating the app itself. Only an installed copy has anything to update; from source it stays off.
+// UMM_UPDATE_URL points the check at a test feed instead of GitHub, and is honoured only if http(s).
+const appUpdater = createAppUpdater({
+  updater: app.isPackaged ? loadUpdater() : null,
+  version: app.getVersion(),
+  log: (err) => console.error('App update:', err instanceof Error ? err.message : err),
+  onChange: (s) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('appupdate:changed', s);
+  },
+});
+function loadUpdater(): UpdaterLike {
+  const { autoUpdater } = require('electron-updater') as typeof import('electron-updater');
+  const feed = process.env.UMM_UPDATE_URL;
+  if (feed && /^https?:\/\//i.test(feed)) autoUpdater.setFeedURL({ provider: 'generic', url: feed });
+  return autoUpdater as unknown as UpdaterLike;
+}
+ipcMain.handle('appupdate:get', () => appUpdater.state());
+ipcMain.handle('appupdate:check', () => appUpdater.check());
+ipcMain.handle('appupdate:download', () => appUpdater.download());
+ipcMain.handle('appupdate:install', () => appUpdater.install());
 ipcMain.handle('account:status', () => account.status());
 ipcMain.handle('account:sign-in', (_e, username: unknown, password: unknown) => account.signIn(username, password));
 ipcMain.handle('account:sign-out', () => {

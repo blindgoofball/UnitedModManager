@@ -26,6 +26,15 @@ const api: UmmApi = {
     return () => void ipcRenderer.removeListener('catalog:changed', handler);
   },
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+  getAppUpdate: () => ipcRenderer.invoke('appupdate:get'),
+  checkAppUpdate: () => ipcRenderer.invoke('appupdate:check'),
+  downloadAppUpdate: () => ipcRenderer.invoke('appupdate:download'),
+  installAppUpdate: () => ipcRenderer.invoke('appupdate:install'),
+  onAppUpdate: (listener) => {
+    const handler = (_e: Electron.IpcRendererEvent, s: AppUpdateState): void => listener(s);
+    ipcRenderer.on('appupdate:changed', handler);
+    return () => void ipcRenderer.removeListener('appupdate:changed', handler);
+  },
   getAccount: () => ipcRenderer.invoke('account:status'),
   signIn: (username, password) => ipcRenderer.invoke('account:sign-in', username, password),
   signOut: () => ipcRenderer.invoke('account:sign-out'),

@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the Windows installer when a version tag such as v0.1.0 is pushed, and attaches it to a DRAFT
-# release. Nothing is public until the draft is looked over and published by hand.
+# release. Nothing is public until the draft is looked over and published by hand. Publishing it is also
+# what makes installed copies of the app offer the update: they read latest.yml from the newest release.
 #
 #   1. Set "version" in package.json (for example 0.1.0) and commit it.
 #   2. git tag v0.1.0 && git push origin v0.1.0
@@ -58,4 +59,4 @@ jobs:
             --repo "${{ github.repository }}" \
             --draft --title "United Mod Manager ${GITHUB_REF_NAME}" \
             --notes "Windows installer. It is not code-signed yet, so Windows may warn that it comes from an unknown publisher. The SHA-256 of the installer is in the .sha256 file." \
-            release/United-Mod-Manager-Setup-*.exe release/United-Mod-Manager-Setup-*.exe.sha256
+            release/United-Mod-Manager-Setup-*.exe release/United-Mod-Manager-Setup-*.exe.sha256             release/United-Mod-Manager-Setup-*.exe.blockmap release/latest.yml

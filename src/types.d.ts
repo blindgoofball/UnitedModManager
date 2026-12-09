@@ -336,6 +336,15 @@ type ReviewActionResult =
   | { ok: true; review: ReviewItem | null }
   | { ok: false; error: string; /** Sign-in is needed (or has lapsed). */ signedOut?: boolean };
 
+/** Where updating the app itself stands. `latest` is only a version that looks like one. */
+interface AppUpdateState {
+  phase: 'unsupported' | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error';
+  current: string;
+  latest?: string;
+  percent?: number;
+  during?: 'check' | 'download'; // for phase 'error': which step failed
+}
+
 interface UmmApi {
   listMods(): Promise<ModSummary[]>;
   getMod(id: string): Promise<ModDetail | null>;
@@ -356,6 +365,11 @@ interface UmmApi {
   /** Called when a newer mod list has been downloaded and is now in use. */
   onCatalogChanged(listener: () => void): () => void;
   openExternal(url: string): Promise<boolean>;
+  getAppUpdate(): Promise<AppUpdateState>;
+  checkAppUpdate(): Promise<AppUpdateState>;
+  downloadAppUpdate(): Promise<AppUpdateState>;
+  installAppUpdate(): Promise<AppUpdateState>;
+  onAppUpdate(listener: (s: AppUpdateState) => void): () => void;
   getAccount(): Promise<AccountInfo>;
   signIn(username: string, password: string): Promise<{ ok: true; account: AccountInfo } | { ok: false; error: string }>;
   signOut(): Promise<AccountInfo>;

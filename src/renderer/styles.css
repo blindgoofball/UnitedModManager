@@ -96,3 +96,6 @@ header :focus-visible { outline-offset: 1px; }
   nav button[aria-current="page"] { border-color: Highlight; }
   ul.cards > li { border-color: CanvasText; }
 }
+
+.app-update { margin: 1rem 0; padding: .5rem 1rem 1rem; border: 2px solid var(--border, currentColor); border-radius: 8px; }
+.app-update h2 { margin-top: .5rem; }
