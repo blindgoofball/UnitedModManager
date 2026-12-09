@@ -1,6 +1,8 @@
 ﻿# dependencies and build output
 node_modules/
 dist/
+# installers made by npm run dist
+release/
 
 # scratch output from the smoke and integration scripts
 smoke-out.json

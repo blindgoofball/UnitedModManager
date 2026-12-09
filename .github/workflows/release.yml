@@ -1,0 +1,61 @@
+name: Release
+
+# Builds the Windows installer when a version tag such as v0.1.0 is pushed, and attaches it to a DRAFT
+# release. Nothing is public until the draft is looked over and published by hand.
+#
+#   1. Set "version" in package.json (for example 0.1.0) and commit it.
+#   2. git tag v0.1.0 && git push origin v0.1.0
+#
+# This is separate from the "catalog" release that CI keeps up to date. That one is the mod list the app
+# downloads; this one is the app itself.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the draft release and attach files; nothing else
+
+jobs:
+  installer:
+    name: Build the Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      - name: Check the tag matches the version in package.json
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "${GITHUB_REF_NAME}" ]; then
+            echo "The tag is ${GITHUB_REF_NAME} but package.json says version $version. Fix one of them and tag again."
+            exit 1
+          fi
+
+      - name: Build and test
+        run: npm test
+
+      - name: Build the installer
+        run: npm run dist
+
+      - name: Record the installer's SHA-256, so people can check their download
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem release/United-Mod-Manager-Setup-*.exe | Select-Object -First 1
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($file.Name)" | Set-Content -Encoding ascii "$($file.FullName).sha256"
+
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${{ github.repository }}" \
+            --draft --title "United Mod Manager ${GITHUB_REF_NAME}" \
+            --notes "Windows installer. It is not code-signed yet, so Windows may warn that it comes from an unknown publisher. The SHA-256 of the installer is in the .sha256 file." \
+            release/United-Mod-Manager-Setup-*.exe release/United-Mod-Manager-Setup-*.exe.sha256

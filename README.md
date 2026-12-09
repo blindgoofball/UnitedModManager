@@ -5,8 +5,8 @@ list, install a mod, and keep it up to date, without hunting through GitHub rele
 instructions for each one.
 
 **Status: early development.** It runs on Windows and has been tried by hand with a small number of
-mods. It is not packaged as an installer yet, so you run it from source (see below). Expect rough
-edges, and please report them.
+mods. You can run it from source or build a Windows installer yourself (see below); there is no
+published release yet. Expect rough edges, and please report them.
 
 ## What it does
 
@@ -54,6 +54,25 @@ You need [Node.js](https://nodejs.org/) 22 or newer.
 npm install
 npm start
 ```
+
+### Building the installer
+
+```powershell
+npm run dist
+```
+
+This makes `release/United-Mod-Manager-Setup-<version>.exe`, a standard step-by-step Windows installer:
+it asks whether to install just for you or for everyone on the computer (only "everyone" needs
+administrator rights), shows the license, lets you choose the folder, and ends with a box to start the
+app. It adds a Start menu entry. Removing it later does not delete your settings or your list of
+installed mods. The version comes from `package.json`. The installer is not code-signed yet, so Windows may warn that it comes from
+an unknown publisher. Only one copy of the app can run at a time; opening it again brings the running
+window forward.
+
+To publish a build: set `version` in `package.json`, commit, then push a matching tag
+(`git tag v0.1.0` and `git push origin v0.1.0`). A workflow builds the installer and attaches it, with
+its SHA-256, to a **draft** release that you look over and publish by hand. The icon is a plain
+placeholder; replace `build/icon.ico` and `build/icon.png` (or run `npm run icon` to redraw it).
 
 Other useful commands:
 

@@ -418,7 +418,25 @@ ipcMain.handle('app:open-external', async (_e, url: unknown) => {
   return true;
 });
 
+// The same identity the installer gives the Start menu shortcut, so Windows groups the window with it.
+app.setAppUserModelId('com.nibblenerds.unitedmodmanager');
+
+// Only one copy may run at a time: two would write the same installed list and settings. Opening the
+// app again just brings the running window forward.
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+}
+
 app.whenReady().then(() => {
+  if (!isFirstInstance) return;
   initCatalog(app.getPath('userData'));
   account.load();
   createWindow();
