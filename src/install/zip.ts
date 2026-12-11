@@ -9,16 +9,18 @@ const MAX_UNPACKED = 4 * 1024 ** 3;
  * Unpacks a zip into `targetDir`. Every entry is checked first, so a hostile archive
  * (paths that climb out with "..", absolute paths, links, absurd sizes) is rejected
  * before anything is written. `beforeWrite` receives the top-level names that are
- * about to be created, so the caller can move aside anything already there.
+ * about to be created, and every file about to be written (relative to `targetDir`,
+ * with forward slashes), so the caller can move aside anything already there.
  */
 export async function extractZip(
   zipFile: string,
   targetDir: string,
-  opts: { stripTopLevel?: boolean; beforeWrite?: (roots: string[]) => Promise<void> | void } = {},
-): Promise<{ roots: string[]; fileCount: number }> {
+  opts: { stripTopLevel?: boolean; beforeWrite?: (roots: string[], files: string[]) => Promise<void> | void } = {},
+): Promise<{ roots: string[]; files: string[]; fileCount: number }> {
   const zip = new AdmZip(zipFile);
   const items: { dest: string; entry: AdmZip.IZipEntry }[] = [];
   const roots = new Set<string>();
+  const files = new Set<string>();
   let total = 0;
   let sharedTop: string | undefined;
 
@@ -42,15 +44,17 @@ export async function extractZip(
     total += entry.header.size;
     if (total > MAX_UNPACKED) throw new Error('The archive unpacks to more than the allowed size.');
     roots.add(segments[0]);
+    files.add(segments.join('/'));
     items.push({ dest, entry });
   }
   if (items.length === 0) throw new Error('The archive is empty.');
 
   const rootList = [...roots];
-  await opts.beforeWrite?.(rootList);
+  const fileList = [...files];
+  await opts.beforeWrite?.(rootList, fileList);
   for (const { dest, entry } of items) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, entry.getData());
   }
-  return { roots: rootList, fileCount: items.length };
+  return { roots: rootList, files: fileList, fileCount: items.length };
 }

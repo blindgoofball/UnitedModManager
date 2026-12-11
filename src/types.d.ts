@@ -53,7 +53,7 @@ interface StepWhen {
 /** One install step, as written in a manifest (see catalog/schema/mod.schema.json). */
 type ModStep = { when?: StepWhen } & (
   | { type: 'download'; asset?: string; url?: string; sha256?: string; sha256Asset?: string; githubDigest?: boolean }
-  | { type: 'extract'; file?: string; to: string; stripTopLevel?: boolean }
+  | { type: 'extract'; file?: string; to: string; stripTopLevel?: boolean; merge?: boolean }
   | { type: 'run'; file?: string; path?: string; interactive?: boolean; args?: string[]; elevate?: boolean }
   | { type: 'copy'; from: { url: string }; to: string; backup?: boolean; ifExists?: 'overwrite' | 'skip' | 'ask' }
   | { type: 'open'; url: string }
@@ -83,8 +83,12 @@ interface InstallRecord {
   assetHash?: string;
   assetUpdatedAt?: string;
   installedAt: string;
-  /** Folders we created files in, so we can remove exactly those. */
-  extracted: { baseDir: string; roots: string[] }[];
+  /**
+   * Folders we created files in, so we can remove exactly those. `files` is only there for an unpack
+   * with `merge`: the files (relative to `baseDir`, with forward slashes) that belong to this mod,
+   * because the top-level folders in `roots` are shared with the player and other mods.
+   */
+  extracted: { baseDir: string; roots: string[]; files?: string[] }[];
   /** True when an installer was started but we cannot tell whether it finished. */
   launchedOnly?: boolean;
 }

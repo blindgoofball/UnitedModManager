@@ -150,6 +150,96 @@ test('an existing folder with the same name is moved to backups, not overwritten
   assert.equal(fs.readFileSync(path.join(w.deps.backupsDir, backups[0], 'ModFolder', 'old.txt'), 'utf8'), 'old');
 });
 
+const mergeManifest = (extraSteps = []) =>
+  baseManifest({
+    methods: [{ id: 'm', label: 'M', steps: [{ type: 'download', asset: 'Mod.zip', githubDigest: true }, { type: 'extract', to: '{game}', merge: true }, ...extraSteps] }],
+  });
+const publish = (w, zip, tag = 'v1') => {
+  w.web.set('https://dl.test/Mod.zip', zip);
+  w.addRelease('mod-a', tag, [asset('Mod.zip', zip, { digest: `sha256:${sha(zip)}` })]);
+};
+
+test('merge: unpacking into shared folders adds the files and backs up only what it replaces', async () => {
+  const w = world();
+  // The player already has BepInEx with their settings and another mod, and an older loader file.
+  fs.mkdirSync(path.join(w.game, 'BepInEx', 'config'), { recursive: true });
+  fs.mkdirSync(path.join(w.game, 'BepInEx', 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(w.game, 'BepInEx', 'config', 'mod.cfg'), 'my settings');
+  fs.writeFileSync(path.join(w.game, 'BepInEx', 'plugins', 'Other.dll'), 'another mod');
+  fs.writeFileSync(path.join(w.game, 'winhttp.dll'), 'old loader');
+  publish(w, zipOf({ 'BepInEx/plugins/Mod.dll': 'mod v1', 'winhttp.dll': 'new loader' }));
+  w.manifests['mod-a'] = mergeManifest();
+
+  const plan = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []);
+  assert.match(plan.steps[1].text, /adding its files to the folders already there\. Only files it replaces are backed up first$/);
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  const read = (...p) => fs.readFileSync(path.join(w.game, ...p), 'utf8');
+  assert.equal(read('BepInEx', 'config', 'mod.cfg'), 'my settings');
+  assert.equal(read('BepInEx', 'plugins', 'Other.dll'), 'another mod');
+  assert.equal(read('BepInEx', 'plugins', 'Mod.dll'), 'mod v1');
+  assert.equal(read('winhttp.dll'), 'new loader');
+  // Only the replaced file went to backup, at its own place in the backup folder.
+  const backups = fs.readdirSync(w.deps.backupsDir);
+  assert.equal(backups.length, 1);
+  assert.deepEqual(fs.readdirSync(path.join(w.deps.backupsDir, backups[0])), ['winhttp.dll']);
+  assert.equal(fs.readFileSync(path.join(w.deps.backupsDir, backups[0], 'winhttp.dll'), 'utf8'), 'old loader');
+  // The mod owns what it created. The loader file was already there, so removing the mod leaves it.
+  const [group] = res.records[0].extracted;
+  assert.deepEqual(group.files, ['BepInEx/plugins/Mod.dll']);
+  assert.deepEqual([...group.roots].sort(), ['BepInEx', 'winhttp.dll']);
+});
+
+test('merge: an update keeps the player\'s files and takes out what the earlier version added that this one does not have', async () => {
+  const w = world();
+  w.manifests['mod-a'] = mergeManifest();
+  const install = async (zip, tag, records) => {
+    publish(w, zip, tag);
+    const plan = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, records);
+    const res = await executeInstall(plan, new Set(), w.deps, () => {});
+    assert.equal(res.ok, true, res.message);
+    return { plan, res };
+  };
+  const first = await install(zipOf({ 'BepInEx/plugins/Mod.dll': 'mod v1', 'BepInEx/plugins/ModData/old.txt': 'only in v1', 'winhttp.dll': 'loader' }), 'v1', []);
+  // A fresh install owns everything it brought, the loader included.
+  assert.deepEqual([...first.res.records[0].extracted[0].files].sort(), ['BepInEx/plugins/Mod.dll', 'BepInEx/plugins/ModData/old.txt', 'winhttp.dll']);
+  // The game writes the mod's settings, and the player adds another mod.
+  fs.mkdirSync(path.join(w.game, 'BepInEx', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(w.game, 'BepInEx', 'config', 'mod.cfg'), 'my settings');
+  fs.writeFileSync(path.join(w.game, 'BepInEx', 'plugins', 'Other.dll'), 'another mod');
+
+  const second = await install(zipOf({ 'BepInEx/plugins/Mod.dll': 'mod v2', 'winhttp.dll': 'loader' }), 'v2', first.res.records);
+  assert.match(second.plan.steps[1].text, /that this one no longer includes are moved to a backup too$/);
+  const has = (...p) => fs.existsSync(path.join(w.game, ...p));
+  assert.equal(fs.readFileSync(path.join(w.game, 'BepInEx', 'config', 'mod.cfg'), 'utf8'), 'my settings');
+  assert.equal(has('BepInEx', 'plugins', 'Other.dll'), true);
+  assert.equal(fs.readFileSync(path.join(w.game, 'BepInEx', 'plugins', 'Mod.dll'), 'utf8'), 'mod v2');
+  assert.equal(has('BepInEx', 'plugins', 'ModData', 'old.txt'), false);
+  assert.equal(has('BepInEx', 'plugins', 'ModData'), false, 'the folder it left empty is tidied away');
+  assert.ok(second.res.notes.some((n) => /^1 file from the earlier version was no longer needed/.test(n)), second.res.notes.join(' | '));
+  // Its own files from before stay its own, although they were already there this time.
+  assert.deepEqual([...second.res.records[0].extracted[0].files].sort(), ['BepInEx/plugins/Mod.dll', 'winhttp.dll']);
+});
+
+test('merge: only a script that was just unpacked can run, never one already in the shared folder', async () => {
+  const w = world();
+  fs.mkdirSync(path.join(w.game, 'Shared'), { recursive: true });
+  fs.writeFileSync(path.join(w.game, 'Shared', 'old.bat'), 'already here');
+  publish(w, zipOf({ 'Shared/setup.bat': 'from the archive' }));
+
+  w.manifests['mod-a'] = mergeManifest([{ type: 'run', path: '{game}/Shared/old.bat' }]);
+  const refused = await executeInstall(await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []), new Set(), w.deps, () => {});
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /not one of the files that were just unpacked/);
+  assert.equal(w.ran.length, 0);
+
+  w.manifests['mod-a'] = mergeManifest([{ type: 'run', path: '{game}/Shared/setup.bat' }]);
+  const res = await executeInstall(await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []), new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.equal(w.ran.length, 1);
+  assert.equal(w.ran[0].content.toString(), 'from the archive');
+});
+
 test('a zip with paths that climb out of the target is rejected before anything is written', async () => {
   const w = world();
   const zip = rawZip([{ name: 'ModFolder/ok.txt', data: 'ok' }, { name: '../evil.txt', data: 'evil' }]);
@@ -460,6 +550,38 @@ test('removing moves exactly the recorded folders to backup and nothing else', a
   assert.deepEqual(res.removed, { modId: 'mod-a', gameId: 'g' });
   for (const bad of ['..', '../Other', 'a/b', '', '.']) {
     assert.throws(() => buildRemovePlan(input({ ...record, extracted: [{ baseDir: mods, roots: [bad] }] }), w.deps), /damaged/, `root "${bad}" refused`);
+  }
+});
+
+test('removing a merged install moves only its own files, and folders they leave empty are tidied away', async () => {
+  const w = world();
+  const g = w.game;
+  fs.mkdirSync(path.join(g, 'BepInEx', 'plugins', 'ModData'), { recursive: true });
+  fs.mkdirSync(path.join(g, 'BepInEx', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(g, 'BepInEx', 'plugins', 'Mod.dll'), 'mod');
+  fs.writeFileSync(path.join(g, 'BepInEx', 'plugins', 'ModData', 'strings.txt'), 'strings');
+  fs.writeFileSync(path.join(g, 'BepInEx', 'plugins', 'Other.dll'), 'another mod');
+  fs.writeFileSync(path.join(g, 'BepInEx', 'config', 'mod.cfg'), 'my settings');
+  const record = {
+    modId: 'mod-a', gameId: 'g', methodId: 'm', version: '1', installedAt: 'x',
+    extracted: [{ baseDir: g, roots: ['BepInEx'], files: ['BepInEx/plugins/Mod.dll', 'BepInEx/plugins/ModData/strings.txt'] }],
+  };
+  const manifest = baseManifest({}); // no uninstall list: falls back to what we recorded
+  const input = (rec) => ({ manifest, record: rec, gameId: 'g', gameName: 'Game', gamePath: g });
+  const plan = buildRemovePlan(input(record), w.deps);
+  assert.equal(plan.steps.length, 1);
+  assert.match(plan.steps[0].text, /^Move the 2 files Mod A added to /);
+  const res = await executeRemove(plan, w.deps);
+  assert.equal(res.ok, true, res.message);
+  const has = (...p) => fs.existsSync(path.join(g, ...p));
+  assert.equal(has('BepInEx', 'plugins', 'Mod.dll'), false);
+  assert.equal(has('BepInEx', 'plugins', 'ModData'), false);
+  assert.equal(has('BepInEx', 'plugins', 'Other.dll'), true);
+  assert.equal(has('BepInEx', 'config', 'mod.cfg'), true);
+  const [backup] = fs.readdirSync(w.deps.backupsDir);
+  assert.equal(fs.readFileSync(path.join(w.deps.backupsDir, backup, 'BepInEx', 'plugins', 'ModData', 'strings.txt'), 'utf8'), 'strings');
+  for (const bad of ['../x', 'a/../../b', '', '.', 'C:/Windows/x', path.join(w.root, 'elsewhere')]) {
+    assert.throws(() => buildRemovePlan(input({ ...record, extracted: [{ baseDir: g, roots: ['BepInEx'], files: [bad] }] }), w.deps), /damaged/, `file "${bad}" refused`);
   }
 });
 

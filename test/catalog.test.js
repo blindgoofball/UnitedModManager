@@ -68,6 +68,18 @@ test('validation rejects broken data instead of half using it', () => {
   assert.throws(() => cat.validateBundle(broken((b) => b.mods[0].methods[0].steps.push({ type: 'format-disk' }))), /invalid/);
 });
 
+test('an unpack step may ask to merge into the folders already there, as true or false', () => {
+  const withMerge = (value) => {
+    const b = builtIn();
+    const step = b.mods.flatMap((m) => m.methods.flatMap((x) => x.steps)).find((s) => s.type === 'extract');
+    step.merge = value;
+    return b;
+  };
+  assert.doesNotThrow(() => cat.validateBundle(withMerge(true)));
+  assert.doesNotThrow(() => cat.validateBundle(withMerge(false)));
+  assert.throws(() => cat.validateBundle(withMerge('yes')), /invalid/);
+});
+
 test('a downloaded copy is used on the next start when it is newer, and ignored when it is older or damaged', () => {
   let dir = start();
   fs.writeFileSync(cacheFile(dir), JSON.stringify({ etag: '"v1"', fetchedAt: '2026-01-01T00:00:00Z', bundle: newer() }));
