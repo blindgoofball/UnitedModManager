@@ -151,8 +151,8 @@
     },
     "path": {
       "type": "string",
-      "pattern": "^\\{(game|home|appdata|localappdata|locallow|documents|appsupport|workshop)\\}(/.*)?$",
-      "description": "Must start with a path token. Use forward slashes. {workshop} is the game's Steam Workshop download folder."
+      "pattern": "^\\{(game|home|appdata|localappdata|locallow|documents|appsupport|workshop|startmenu)\\}(/.*)?$",
+      "description": "Must start with a path token. Use forward slashes. {workshop} is the game's Steam Workshop download folder. {startmenu} is the user's Start menu (Windows)."
     },
     "unpackPath": {
       "type": "string",
@@ -279,6 +279,36 @@
             "when": { "$ref": "#/definitions/when" },
             "text": { "type": "string", "minLength": 1 }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "itemId", "to"],
+          "properties": {
+            "type": { "const": "workshop" },
+            "when": { "$ref": "#/definitions/when" },
+            "itemId": { "type": "string", "pattern": "^[0-9]+$", "description": "The Steam Workshop item's number, from the end of its Steam address. It must belong to the game's Steam app id." },
+            "to": { "$ref": "#/definitions/path", "description": "Where the item's files go. They are added to what is already there, like an unpack with merge. Not {workshop}." }
+          },
+          "description": "Download a Steam Workshop item without Steam, for copies of the game from GOG, the Xbox app and so on. Only works for items Steam lets anyone download without signing in."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "path", "target"],
+          "properties": {
+            "type": { "const": "shortcut" },
+            "when": { "$ref": "#/definitions/when" },
+            "path": { "$ref": "#/definitions/path", "description": "Where the shortcut goes, ending in .lnk, usually {startmenu}/Name.lnk. One already there is backed up first." },
+            "target": { "$ref": "#/definitions/path", "description": "The program it starts, an .exe inside {game}." },
+            "args": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Arguments for the program. One that starts with a path token, such as {workshop}/123/Mod.jar, becomes the real path."
+            },
+            "workDir": { "$ref": "#/definitions/path", "description": "The folder it starts in. Defaults to the target's own folder." }
+          },
+          "description": "Make a Windows shortcut, for games that must be started in a special way to load mods."
         }
       ]
     }

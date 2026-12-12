@@ -278,3 +278,20 @@ test('a zip can ask to be merged into folders shared with other mods, and a scra
   const temp = JSON.parse((await sub.buildSubmission(form({ scriptPath: 'TestMod/install.bat', scriptInTemp: true, mergeFiles: true }), deps())).json);
   assert.deepEqual(temp.methods[0].steps[1], { type: 'extract', to: '{temp}' });
 });
+
+test('Workshop downloads without Steam, and shortcuts, follow the shared rules', async () => {
+  const check = async (steps) => {
+    const m = JSON.parse((await sub.buildSubmission(form(), deps())).json);
+    m.methods[0].steps = steps;
+    return (await sub.checkSubmission(JSON.stringify(m), deps())).problems;
+  };
+  const shortcut = (over = {}) => ({ type: 'shortcut', path: '{startmenu}/Game with mods.lnk', target: '{game}/jre/bin/javaw.exe', args: ['-jar', '{game}/Loader.jar'], workDir: '{game}', ...over });
+  assert.deepEqual(await check([{ type: 'workshop', itemId: '123', to: '{game}/Mods' }, shortcut()]), []);
+  assert.ok((await check([{ type: 'workshop', itemId: '123', to: '{game}/../x' }])).some((p) => /leave its folder/.test(p)));
+  assert.ok((await check([{ type: 'workshop', itemId: '123', to: '{workshop}/123' }])).some((p) => /Steam's own Workshop folder/.test(p)));
+  assert.ok((await check([{ type: 'workshop', itemId: 'abc', to: '{game}' }])).length > 0, 'item ids are numbers');
+  assert.ok((await check([shortcut({ path: '{startmenu}/Game.url' })])).some((p) => /must end in \.lnk/.test(p)));
+  assert.ok((await check([shortcut({ target: '{home}/other.exe' })])).some((p) => /must be an \.exe inside \{game\}/.test(p)));
+  assert.ok((await check([shortcut({ args: ['-jar', '{game}/../x.jar'] })])).some((p) => /leave its folder/.test(p)));
+  assert.ok((await check([shortcut({ args: ['-jar', '{temp}/x.jar'] })])).some((p) => /is not a path such as/.test(p)));
+});

@@ -97,8 +97,24 @@ function checkMod(m, { byId }) {
     if (s.type === 'download' && s.asset && EXECUTABLE.test(s.asset) && !s.sha256 && !s.sha256Asset && !s.githubDigest) {
       fail(`download "${s.asset}" is an executable type and needs sha256, sha256Asset or githubDigest`);
     }
-    if ((s.type === 'extract' || s.type === 'copy') && /(^|\/)\.\.(\/|$)/.test(s.to)) {
+    if ((s.type === 'extract' || s.type === 'copy' || s.type === 'workshop') && /(^|\/)\.\.(\/|$)/.test(s.to)) {
       fail(`path "${s.to}" contains "..", which would leave its folder`);
+    }
+    if (s.type === 'workshop' && /^\{workshop\}/.test(s.to)) {
+      fail(`a workshop step cannot put files into Steam's own Workshop folder ("${s.to}")`);
+    }
+    if (s.type === 'shortcut') {
+      const tokenArgs = (s.args || []).filter((a) => a.startsWith('{'));
+      for (const a of tokenArgs) {
+        if (!/^\{(game|home|appdata|localappdata|locallow|documents|appsupport|workshop|startmenu)\}(\/.*)?$/.test(a)) {
+          fail(`shortcut argument "${a}" starts with "{" but is not a path such as {game}/file`);
+        }
+      }
+      for (const p of [s.path, s.target, s.workDir, ...tokenArgs].filter(Boolean)) {
+        if (/(^|\/)\.\.(\/|$)/.test(p)) fail(`path "${p}" contains "..", which would leave its folder`);
+      }
+      if (!/\.lnk$/i.test(s.path)) fail(`shortcut "${s.path}" must end in .lnk`);
+      if (!/^\{game\}\/.+\.exe$/i.test(s.target)) fail(`shortcut target "${s.target}" must be an .exe inside {game}`);
     }
     if (s.type === 'copy' && s.to && !s.backup && s.ifExists !== 'skip') {
       fail(`copy to "${s.to}" can overwrite a user file, so it needs "backup": true (or ifExists "skip")`);

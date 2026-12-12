@@ -12,6 +12,8 @@ import { applicableMethods, buildInstallPlan, buildRemovePlan, executeInstall, e
 import { tokenRoots } from './install/paths';
 import { detectPresence } from './install/presence';
 import { needsConsoleWindow, runInConsoleWindow } from './install/run-installer';
+import { windowsCommandLine } from './install/shortcut';
+import { steamCmdWorkshop, workshopDetails } from './install/steamcmd';
 import { readInstalled, upsertRecords, writeInstalled } from './installed';
 import { getLibrary, resolveGames } from './library';
 import { adminDeleteReview, deleteMyReview, getMyReview, getRatings, getReviews, reviewsBaseUrl, ReviewsDeps, setMyReview, WriteDeps } from './reviews';
@@ -56,6 +58,12 @@ const engineDeps = (): EngineDeps => ({
   catalog: { manifest: loadManifest, release: getReleaseWithAssets },
   openExternal: (url) => shell.openExternal(url),
   runInstaller,
+  // SteamCMD lives in the app's own folder, apart from any Steam the user has.
+  workshop: steamCmdWorkshop(userData('tools', 'steamcmd'), fetch),
+  writeShortcut: async (file, link) => {
+    const options = { target: link.target, args: windowsCommandLine(link.args), cwd: link.workDir };
+    if (!shell.writeShortcutLink(file, fs.existsSync(file) ? 'replace' : 'create', options)) throw new Error(`Windows could not make the shortcut ${file}.`);
+  },
 });
 
 const pendingPlans = new Map<string, { plan: InstallPlan | RemovePlan; expires: number }>();
@@ -226,13 +234,15 @@ async function buildDetail(id: string): Promise<ModDetail | null> {
   const present = ctx ? detectPresence(manifest, ctx.roots) : null;
   let installed: InstallInfo['installed'];
   if (record) {
+    // Files downloaded from the Steam Workshop without Steam: ask Steam when the items last changed.
+    const workshopNow = record.workshop?.length ? await workshopDetails(fetch, record.workshop.map((w) => w.itemId)).catch(() => null) : null;
     installed = {
       version: record.version,
       methodId: record.methodId,
       gameVersion: record.gameVersion,
       canRemove: record.extracted.length > 0 || !!manifest.uninstall?.length,
       tracked: true,
-      ...computeStatus(record, manifest, latest),
+      ...computeStatus(record, manifest, latest, workshopNow),
     };
   } else if (present) {
     // On the computer, but not put there by this manager: we know it is there and how, not which version.
@@ -331,6 +341,7 @@ ipcMain.handle('library:get', () =>
     manifest: loadManifest,
     manifests: loadAllManifests,
     release: getReleaseWithAssets,
+    workshop: (ids) => workshopDetails(fetch, ids),
   }),
 );
 ipcMain.handle('install:plan', (_e, modId: unknown, methodId: unknown, gameVersion: unknown) =>

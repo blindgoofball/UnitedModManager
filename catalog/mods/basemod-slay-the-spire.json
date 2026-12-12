@@ -19,15 +19,21 @@
         { "type": "open", "url": "steam://url/CommunityFilePage/1605833019" },
         { "type": "note", "text": "Click Subscribe on the BaseMod page in Steam." }
       ]
+    },
+    {
+      "id": "without-steam",
+      "label": "Without Steam (for copies from GOG or the Xbox app)",
+      "steps": [{ "type": "workshop", "itemId": "1605833019", "to": "{game}/mods" }]
     }
   ],
   "detect": [
     { "method": "workshop", "path": "{workshop}/1605833019/BaseMod.jar" },
-    { "path": "{game}/mods/BaseMod.jar" }
+    { "method": "without-steam", "path": "{game}/mods/BaseMod.jar" }
   ],
   "uninstall": [
     { "when": { "method": "workshop" }, "type": "open", "url": "steam://url/CommunityFilePage/1605833019" },
-    { "when": { "method": "workshop" }, "type": "note", "text": "Steam owns the files of Workshop mods. Unsubscribe on the Steam page that opens, and Steam removes them." }
+    { "when": { "method": "workshop" }, "type": "note", "text": "Steam owns the files of Workshop mods. Unsubscribe on the Steam page that opens, and Steam removes them." },
+    { "when": { "method": "without-steam" }, "type": "delete", "path": "{game}/mods/BaseMod.jar" }
   ],
   "updates": { "strategy": "external" }
 }
