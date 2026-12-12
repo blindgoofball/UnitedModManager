@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "slay-the-spire",
+  "name": "Slay the Spire",
+  "detect": {
+    "steam": { "appId": "646570" }
+  }
+}

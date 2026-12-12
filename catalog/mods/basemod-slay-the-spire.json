@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "basemod-slay-the-spire",
+  "kind": "dependency",
+  "name": "BaseMod",
+  "summary": "Modding library that many Slay the Spire mods, including Say the Spire, need in order to run.",
+  "authors": ["kiooeht", "test447"],
+  "homepage": "https://github.com/daviscook477/BaseMod",
+  "license": "MIT",
+  "game": { "id": "slay-the-spire", "name": "Slay the Spire" },
+  "platforms": ["windows"],
+  "source": { "type": "workshop", "itemId": "1605833019" },
+  "methods": [
+    {
+      "id": "workshop",
+      "label": "Steam Workshop",
+      "recommended": true,
+      "steps": [
+        { "type": "open", "url": "steam://url/CommunityFilePage/1605833019" },
+        { "type": "note", "text": "Click Subscribe on the BaseMod page in Steam." }
+      ]
+    }
+  ],
+  "detect": [
+    { "method": "workshop", "path": "{workshop}/1605833019/BaseMod.jar" },
+    { "path": "{game}/mods/BaseMod.jar" }
+  ],
+  "uninstall": [
+    { "when": { "method": "workshop" }, "type": "open", "url": "steam://url/CommunityFilePage/1605833019" },
+    { "when": { "method": "workshop" }, "type": "note", "text": "Steam owns the files of Workshop mods. Unsubscribe on the Steam page that opens, and Steam removes them." }
+  ],
+  "updates": { "strategy": "external" }
+}
