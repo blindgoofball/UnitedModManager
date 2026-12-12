@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "monster-train-accessibility",
+  "name": "Monster Train Accessibility",
+  "summary": "Screen reader and keyboard access to Monster Train: battles, card drafts, the map, shops and menus. Also adds a Spanish translation of the game.",
+  "authors": ["ogomez92"],
+  "homepage": "https://github.com/ogomez92/monster_tra11y",
+  "game": { "id": "monster-train", "name": "Monster Train" },
+  "platforms": ["windows"],
+  "source": { "type": "github", "repo": "ogomez92/monster_tra11y" },
+  "methods": [
+    {
+      "id": "zip",
+      "label": "Unpack into the game folder (includes the BepInEx mod loader)",
+      "recommended": true,
+      "steps": [
+        { "type": "download", "asset": "MonsterTrainAccessibility-v*.zip", "githubDigest": true },
+        { "type": "extract", "to": "{game}", "merge": true }
+      ]
+    }
+  ],
+  "detect": [
+    { "method": "zip", "path": "{game}/BepInEx/plugins/MonsterTrainAccessibility.dll" }
+  ],
+  "uninstall": [
+    { "type": "delete", "path": "{game}/BepInEx/plugins/MonsterTrainAccessibility.dll" },
+    { "type": "delete", "path": "{game}/BepInEx/plugins/SceneDescriptions.txt" },
+    { "type": "delete", "path": "{game}/BepInEx/plugins/Spanish" },
+    { "type": "note", "text": "This removes the mod's own files from BepInEx/plugins. The BepInEx mod loader, the screen reader files Tolk.dll and nvdaControllerClient64.dll, and your settings in BepInEx/config stay, because other mods may use them." }
+  ],
+  "updates": { "strategy": "release-tag" }
+}

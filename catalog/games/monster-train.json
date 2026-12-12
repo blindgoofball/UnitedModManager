@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "monster-train",
+  "name": "Monster Train",
+  "detect": {
+    "steam": { "appId": "1102190" }
+  }
+}
