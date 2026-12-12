@@ -15,9 +15,10 @@ import { needsConsoleWindow, runInConsoleWindow } from './install/run-installer'
 import { readInstalled, upsertRecords, writeInstalled } from './installed';
 import { getLibrary, resolveGames } from './library';
 import { adminDeleteReview, deleteMyReview, getMyReview, getRatings, getReviews, reviewsBaseUrl, ReviewsDeps, setMyReview, WriteDeps } from './reviews';
-import { readSettings, writeSettings } from './settings';
+import { readSettings, saveZoomLevel, writeSettings } from './settings';
 import { buildSubmission, checkSubmission, githubNewFileUrl, SubmitDeps } from './submit';
 import { computeStatus } from './updates';
+import { nextZoomLevel, ZoomAction, zoomActionForKey } from './zoom';
 
 const userData = (...p: string[]): string => path.join(app.getPath('userData'), ...p);
 const settingsFile = (): string => userData('settings.json');
@@ -314,6 +315,7 @@ function createWindow(): void {
   // The window only ever shows our own page; links go to the user's browser instead.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  handleZoom(win);
   // Look for a newer mod list once the page is listening, so it does not miss the "changed" message.
   win.webContents.once('did-finish-load', () => {
     void refreshCatalogAndNotify();
@@ -321,6 +323,39 @@ function createWindow(): void {
     setTimeout(() => void appUpdater.check(), 5000);
   });
   void win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+/**
+ * Ctrl+plus, minus and 0, and Ctrl+wheel, zoom the page the way they do in a browser, and the level is
+ * kept for next time. Removing the menu took Electron's zoom shortcuts away, and it leaves the wheel to us.
+ */
+function handleZoom(win: BrowserWindow): void {
+  let saved = readSettings(settingsFile()).zoomLevel ?? 0;
+  const save = (level: number): void => {
+    if (level === saved) return;
+    try {
+      saveZoomLevel(settingsFile(), level);
+      saved = level;
+    } catch (err) {
+      // Not worth interrupting anyone over; closing the window tries again.
+      console.error('Could not save the zoom level:', err instanceof Error ? err.message : err);
+    }
+  };
+  const zoom = (action: ZoomAction): void => {
+    const level = nextZoomLevel(win.webContents.getZoomLevel(), action);
+    win.webContents.setZoomLevel(level);
+    save(level);
+  };
+  win.webContents.on('before-input-event', (e, input) => {
+    const action = zoomActionForKey(input);
+    if (!action) return;
+    e.preventDefault();
+    zoom(action);
+  });
+  win.webContents.on('zoom-changed', (_e, direction) => zoom(direction));
+  win.webContents.on('dom-ready', () => win.webContents.setZoomLevel(saved));
+  // On a Mac the app menu stays, and its zoom items don't come through here.
+  win.on('close', () => save(win.webContents.getZoomLevel()));
 }
 
 ipcMain.handle('mods:list', () => loadIndex());
