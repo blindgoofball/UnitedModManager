@@ -992,7 +992,8 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
   });
   const scriptInteractive = choice('checkbox', 'scriptinteractive', 's-script-interactive', 'yes', 'The script opens a window and asks the person questions', true);
   const scriptInTemp = choice('checkbox', 'scriptintemp', 's-script-temp', 'yes', 'Unpack into a temporary folder that is deleted afterwards, so nothing is left in the game folder (the script is the installer)');
-  const zipGroup = el('div', { class: 'group' }, zipAsset.wrap, unpackInto.wrap, createdFolder.wrap, script.wrap, scriptInteractive.wrap, scriptInTemp.wrap);
+  const mergeFiles = choice('checkbox', 'mergefiles', 's-merge', 'yes', 'The zip has a folder that other mods or the player\'s settings also use, such as BepInEx, MelonLoader or UserData. Add to it instead of moving the existing folder to a backup');
+  const zipGroup = el('div', { class: 'group' }, zipAsset.wrap, unpackInto.wrap, createdFolder.wrap, mergeFiles.wrap, script.wrap, scriptInteractive.wrap, scriptInTemp.wrap);
 
   const workshopId = field('s-workshop', 'Steam Workshop item number', { required: true, hint: 'The number at the end of the item\'s Steam address, after id=.' });
   const workshopGroup = el('div', { class: 'group' }, workshopId.wrap);
@@ -1009,6 +1010,7 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
     selfUpdating: selfUpdating.input.checked, leftoverPath: leftover.control.value, zipAsset: zipAsset.control.value,
     unpackInto: unpackInto.control.value, createdFolder: createdFolder.control.value,
     scriptPath: script.control.value, scriptInteractive: scriptInteractive.input.checked, scriptInTemp: scriptInTemp.input.checked,
+    mergeFiles: mergeFiles.input.checked,
   });
 
   const updateVisibility = (): void => {
@@ -1022,6 +1024,7 @@ async function showSubmit(token: number, opts: ShowOptions): Promise<void> {
     // A scratch folder is not in the game folder and leaves nothing behind, so these two do not apply.
     unpackInto.wrap.hidden = scriptInTemp.input.checked;
     createdFolder.wrap.hidden = scriptInTemp.input.checked;
+    mergeFiles.wrap.hidden = scriptInTemp.input.checked;
   };
   for (const k of kinds) k.input.addEventListener('change', updateVisibility);
   hashDigest.input.addEventListener('change', updateVisibility);

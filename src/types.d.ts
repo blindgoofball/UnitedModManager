@@ -275,6 +275,8 @@ interface SubmitForm {
   scriptInteractive: boolean;
   /** Unpack into a scratch folder that is deleted afterwards, instead of the game folder. Needs a script. */
   scriptInTemp: boolean;
+  /** Add to the folders already there instead of moving them to a backup first, for folders shared with other mods (BepInEx, MelonLoader...). */
+  mergeFiles: boolean;
 }
 
 interface SubmitCheckResult {

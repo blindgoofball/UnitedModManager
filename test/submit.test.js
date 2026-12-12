@@ -18,7 +18,7 @@ const form = (over = {}) => ({
   gameChoice: 'rimworld', newGameName: '', platforms: ['windows'], install: 'zip',
   repo: 'someone/test-mod', tag: '', workshopItemId: '',
   installerAsset: '', hashSource: 'digest', hashFile: '', interactive: true, selfUpdating: false, leftoverPath: '',
-  zipAsset: 'TestMod.zip', unpackInto: 'Mods', createdFolder: 'TestMod', scriptPath: '', scriptInteractive: true, scriptInTemp: false,
+  zipAsset: 'TestMod.zip', unpackInto: 'Mods', createdFolder: 'TestMod', scriptPath: '', scriptInteractive: true, scriptInTemp: false, mergeFiles: false,
   ...over,
 });
 const asset = (name, extra = {}) => ({ name, size: 1024, url: `https://x/${name}`, ...extra });
@@ -267,4 +267,14 @@ test('the GitHub link carries the file name and contents, and falls back when it
   assert.equal(long.prefilled, false);
   assert.ok(!long.url.includes('value='));
   assert.ok(long.url.length < 200);
+});
+
+test('a zip can ask to be merged into folders shared with other mods, and a scratch folder ignores it', async () => {
+  const plain = JSON.parse((await sub.buildSubmission(form(), deps())).json);
+  assert.deepEqual(plain.methods[0].steps[1], { type: 'extract', to: '{game}/Mods' });
+  const r = await sub.buildSubmission(form({ unpackInto: '', createdFolder: '', mergeFiles: true }), deps());
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(JSON.parse(r.json).methods[0].steps[1], { type: 'extract', to: '{game}', merge: true });
+  const temp = JSON.parse((await sub.buildSubmission(form({ scriptPath: 'TestMod/install.bat', scriptInTemp: true, mergeFiles: true }), deps())).json);
+  assert.deepEqual(temp.methods[0].steps[1], { type: 'extract', to: '{temp}' });
 });

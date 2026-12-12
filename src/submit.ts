@@ -144,7 +144,7 @@ export function buildManifest(f: SubmitForm, games: GameDef[]): Record<string, u
   const scratch = f.scriptInTemp && !!relativeInGame(f.scriptPath);
   const into = relativeInGame(f.unpackInto);
   const target = scratch ? '{temp}' : into ? `{game}/${into}` : '{game}';
-  const zipSteps: Record<string, unknown>[] = [{ type: 'download', asset: f.zipAsset.trim(), githubDigest: true }, { type: 'extract', to: target }];
+  const zipSteps: Record<string, unknown>[] = [{ type: 'download', asset: f.zipAsset.trim(), githubDigest: true }, { type: 'extract', to: target, ...(f.mergeFiles && !scratch ? { merge: true } : {}) }];
   const script = relativeInGame(f.scriptPath);
   // A script that comes with the mod runs after unpacking, from inside the folder it was unpacked to.
   if (script) zipSteps.push({ type: 'run', path: `${target}/${script}`, interactive: f.scriptInteractive });
