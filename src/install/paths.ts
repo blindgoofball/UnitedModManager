@@ -25,6 +25,8 @@ export function tokenRoots(env: DetectEnv, gamePath: string, steamAppId?: string
     documents: env.documents,
     appsupport: path.join(env.home, 'Library', 'Application Support'),
   };
+  // The current user's Start menu, where a shortcut step can put a way to start the game with mods.
+  if (env.platform === 'windows') roots.startmenu = path.join(env.appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
   const workshop = workshopRoot(gamePath, steamAppId);
   if (workshop) roots.workshop = workshop;
   // {temp} is a scratch folder made for one install and deleted when it ends. Only installs pass it.

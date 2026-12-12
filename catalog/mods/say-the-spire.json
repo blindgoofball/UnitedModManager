@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "say-the-spire",
+  "name": "Say the Spire",
+  "summary": "Screen reader accessibility for Slay the Spire: menus, the map, cards and combat are read aloud, with full keyboard control.",
+  "authors": ["bradjrenshaw"],
+  "homepage": "https://bradjrenshaw.github.io/say-the-spire/",
+  "game": { "id": "slay-the-spire", "name": "Slay the Spire" },
+  "platforms": ["windows"],
+  "source": { "type": "github", "repo": "bradjrenshaw/say-the-spire" },
+  "dependencies": [{ "id": "modthespire" }, { "id": "basemod-slay-the-spire" }],
+  "methods": [
+    {
+      "id": "workshop",
+      "label": "Steam Workshop",
+      "recommended": true,
+      "steps": [
+        { "type": "open", "url": "steam://url/CommunityFilePage/2239220106" },
+        { "type": "note", "text": "Click Subscribe on the Say the Spire page in Steam." },
+        {
+          "type": "shortcut",
+          "path": "{startmenu}/Slay the Spire with mods.lnk",
+          "target": "{game}/jre/bin/javaw.exe",
+          "args": ["-jar", "{game}/mts-launcher.jar"],
+          "workDir": "{game}"
+        },
+        { "type": "note", "text": "To play with Say the Spire, keep Steam running and start Slay the Spire with mods from the Start menu. It does the same as Steam's Play With Mods option, whose window for choosing it is hard to read with a screen reader." }
+      ]
+    },
+    {
+      "id": "without-steam",
+      "label": "Without Steam (for copies from GOG or the Xbox app)",
+      "steps": [
+        { "type": "workshop", "itemId": "2239220106", "to": "{game}/mods" },
+        {
+          "type": "shortcut",
+          "path": "{startmenu}/Slay the Spire with mods.lnk",
+          "target": "{game}/jre/bin/javaw.exe",
+          "args": ["-Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge", "-jar", "{game}/ModTheSpire.jar"],
+          "workDir": "{game}"
+        },
+        { "type": "note", "text": "To play with Say the Spire, start Slay the Spire with mods from the Start menu. Starting the game the usual way still starts it without mods." }
+      ]
+    }
+  ],
+  "afterInstall": [
+    { "type": "note", "text": "The ModTheSpire window opens first. The first time, press its Toggle all mods On/Off button so every mod is on, then press Play. After that, Play starts the game with the same mods." }
+  ],
+  "conflicts": [
+    { "note": "Keep only one copy of each mod. Say the Spire, BaseMod and ModTheSpire should each come either from the Steam Workshop or from the game's own folders, not both." }
+  ],
+  "detect": [
+    { "method": "workshop", "path": "{workshop}/2239220106/sayTheSpire.jar" },
+    { "method": "without-steam", "path": "{game}/mods/sayTheSpire.jar" }
+  ],
+  "uninstall": [
+    { "when": { "method": "workshop" }, "type": "open", "url": "steam://url/CommunityFilePage/2239220106" },
+    { "when": { "method": "workshop" }, "type": "note", "text": "Steam owns the files of Workshop mods. Unsubscribe on the Steam page that opens, and Steam removes them." },
+    { "when": { "method": "without-steam" }, "type": "delete", "path": "{game}/mods/sayTheSpire.jar" },
+    { "type": "delete", "path": "{startmenu}/Slay the Spire with mods.lnk" }
+  ],
+  "updates": { "strategy": "release-tag" }
+}

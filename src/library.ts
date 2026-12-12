@@ -3,8 +3,9 @@ import { detectGames, DetectEnv } from './detect';
 import { tokenRoots } from './install/paths';
 import { detectPresence } from './install/presence';
 import type { ReleaseWithAssets } from './github';
+import type { WorkshopItemInfo } from './install/steamcmd';
 import { readSettings } from './settings';
-import { computeStatus } from './updates';
+import { computeStatus, workshopItemIds } from './updates';
 
 /** Where each game is: a folder the user chose by hand wins over automatic detection. */
 export async function resolveGames(defs: GameDef[], env: DetectEnv, settingsFile: string): Promise<Map<string, DetectedGame>> {
@@ -21,6 +22,8 @@ export interface LibraryCatalog {
   manifest(id: string): ModManifest | null;
   manifests(): ModManifest[];
   release(m: ModManifest): Promise<ReleaseWithAssets>;
+  /** Steam's facts about Workshop items, for mods downloaded from the Workshop without Steam. */
+  workshop?(itemIds: string[]): Promise<Map<string, WorkshopItemInfo>>;
 }
 
 /** The games on this computer that have mods in the catalog, with what is installed for each. */
@@ -35,6 +38,9 @@ export async function getLibrary(
   const detected = await resolveGames(defs, env, settingsFile);
   const games: LibraryGame[] = [];
   const undetected: { gameId: string; name: string }[] = [];
+  // One question to Steam covers every Workshop item installed without Steam.
+  const ids = workshopItemIds(records);
+  const workshopNow = ids.length > 0 && catalog.workshop ? await catalog.workshop(ids).catch(() => null) : null;
 
   for (const def of defs) {
     const found = detected.get(def.id);
@@ -53,7 +59,7 @@ export async function getLibrary(
         modId: r.modId,
         name: manifest.name,
         installedVersion: r.version,
-        ...computeStatus(r, manifest, latest),
+        ...computeStatus(r, manifest, latest, workshopNow),
         isDependency: manifest.kind === 'dependency',
         canRemove: r.extracted.length > 0 || !!manifest.uninstall?.length,
         methodId: r.methodId,

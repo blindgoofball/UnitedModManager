@@ -66,13 +66,16 @@ of steps from a small vocabulary. New combinations need no app changes.
 | `copy` | Place a downloaded file at a path; `backup` and `ifExists` rules. |
 | `open` | Hand a URL to the OS (Steam Workshop page, `steam://...`). |
 | `note` | Text shown to the user for things we cannot automate. |
+| `workshop` | Download a Steam Workshop item without Steam (for copies from GOG or the Xbox app) and add its files to a folder. |
+| `shortcut` | Make a Windows shortcut, usually in the Start menu, for games that need a special way to start with mods. |
 
 A mod lists one or more `methods` (RimWorld Access has two). Each method can
 restrict itself by `platforms` and `when` conditions, and can be `recommended`.
 
 ### Paths use tokens, never raw paths
 `{game}` (detected or chosen game folder), `{home}`, `{appdata}`,
-`{localappdata}`, `{locallow}`, `{documents}`. Anything outside `{game}` must be
+`{localappdata}`, `{locallow}`, `{documents}`, and on Windows `{startmenu}` (the
+user's Start menu programs folder). Anything outside `{game}` must be
 declared so the UI can tell the user which files will be touched.
 
 ### Updates are a strategy, not an assumption
@@ -261,6 +264,61 @@ the game's own folders. (Issue #1.)
 - A `run` step after a merge can only start a file that this install has just written, since the
   folder also holds files that were there before.
 - It has no effect when unpacking into `{temp}`, which is always a fresh folder.
+
+## Steam Workshop items without Steam: `workshop`
+
+Some mods are only published on the Steam Workshop. Slay the Spire is the example: ModTheSpire and
+BaseMod stopped publishing GitHub releases years ago, and their Workshop items are the current versions.
+People with the game from GOG or the Xbox app cannot subscribe to them. Many Workshop items can still be
+downloaded by anyone, without an account and without owning the game, through SteamCMD, Valve's own
+command-line Steam client (`+login anonymous +workshop_download_item <app> <item>`). Whether a game
+allows that is the game's choice; Steam answers "Access Denied" when it does not.
+
+A `workshop` step has an `itemId` and a `to` folder:
+
+- When the plan is made, Steam's public web API (GetPublishedFileDetails, no key needed) is asked about
+  the item. It must exist, be public, and belong to the game's Steam app id from the games file. The plan
+  shows its title, size and the date it was last updated.
+- SteamCMD is downloaded into the app's own folder the first time (the plan says so: it updates itself to
+  about 160 MB). It is never the user's own Steam, and it never signs in.
+- Integrity: SteamCMD updates itself, so a hash fixed in advance cannot work. Instead, before every run the
+  app checks that `steamcmd.exe` carries a valid code signature from Valve (the 2013 copy Valve hands out is
+  signed as "Valve", the copy it updates itself to as "Valve Corp."), and deletes it if not.
+  The Workshop files themselves are not hash-pinned. They are whatever the author last uploaded, exactly
+  what Steam users get when they subscribe.
+- The files are added the same way as an unpack with `merge`: only files they replace are backed up, the
+  record keeps the files that belong to the mod, and an update takes out files the new version dropped.
+- The record keeps each item's last-updated time. The Library asks Steam about all such items in one
+  request and shows an update when any of them changed. The date of the newest one is shown as the version.
+- Only on Windows for now. `to` cannot be `{temp}` or Steam's own `{workshop}` folder.
+
+## Starting the game with mods: `shortcut`
+
+Some games need a special way to start with mods. Slay the Spire with mods starts ModTheSpire, not the
+game. Steam has a "Play With Mods" choice for that, but its window is hard to use with a screen reader,
+and copies from elsewhere have no such choice at all. A `shortcut` step makes a Windows shortcut:
+
+- `path` is where it goes, ending in `.lnk`, usually `{startmenu}/Name.lnk`. One already there is backed
+  up first.
+- `target` must be an `.exe` inside `{game}`, and must exist when the shortcut is made.
+- `args` are passed as they are, except that an argument starting with a path token, such as
+  `{game}/ModTheSpire.jar`, becomes the real path. Such a file must be there when the shortcut is made
+  (an earlier step of the same install may download it), so a way of installing that does not fit this
+  copy of the game fails with a clear message instead of leaving a shortcut that does nothing.
+  `workDir` defaults to the target's folder.
+- A shortcut is not tracked as an installed file. Remove it with a `delete` step in `uninstall`.
+
+For the Steam version, Slay the Spire's shortcut runs `mts-launcher.jar`, the same command as Steam's
+"Play With Mods". It asks Steam where ModTheSpire is and writes the `steam_appid.txt` that ModTheSpire
+needs to find Workshop mods, so it should not be skipped.
+
+Without Steam, the shortcut runs `ModTheSpire.jar` directly and also passes
+`-Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge` to the game's own
+Java, which turns on Java Access Bridge for the ModTheSpire window. An installed NVDA (2019.3 and later)
+already turns the bridge on for every Java program when it starts, by writing the same setting to
+`~\.accessibility.properties` that `jabswitch -enable` writes, so for most people this changes nothing. It
+helps when the bridge is not on already, such as with a portable copy of NVDA. The Steam version cannot do
+this: `mts-launcher.jar` starts ModTheSpire as a second Java program and does not pass the option on.
 
 ## Still open
 

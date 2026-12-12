@@ -6,6 +6,7 @@ import type { DetectEnv } from '../detect';
 import { downloadFile } from './download';
 import { expandInstallPath, findPaths, globToRegExp, isInside, safeName, tokenRoots } from './paths';
 import { detectPresence } from './presence';
+import { workshopDate as isoDate, WorkshopDeps, WorkshopItemInfo } from './steamcmd';
 import { extractZip } from './zip';
 
 // ---------- dependencies the engine needs (real ones in main.ts, fakes in tests) ----------
@@ -25,6 +26,10 @@ export interface EngineDeps {
   openExternal(url: string): Promise<void>;
   /** Starts an installer. `launchedOnly` means we handed it to the shell and cannot see it finish. */
   runInstaller(file: string, args: string[]): Promise<{ exitCode: number | null; launchedOnly: boolean }>;
+  /** Gets Steam Workshop items without Steam. Only needed by `workshop` steps. */
+  workshop?: WorkshopDeps;
+  /** Writes a Windows shortcut (.lnk). Only needed by `shortcut` steps. */
+  writeShortcut?(file: string, link: { target: string; args: string[]; workDir: string }): Promise<void>;
   allowHttp?: boolean;
   now?: () => Date;
 }
@@ -37,6 +42,11 @@ export interface PlannedStep {
   hashAsset?: ReleaseAsset;
   target?: string;
   confirmId?: string;
+  /** For workshop steps: what Steam said about the item when the plan was made. */
+  workshopItem?: WorkshopItemInfo;
+  /** For shortcut steps: the program, its arguments and the folder it starts in. `files` are the
+   *  arguments that were path tokens; like the program, they must be there when the shortcut is made. */
+  shortcut?: { target: string; args: string[]; workDir: string; files: string[] };
 }
 
 export interface InstallPlan {
@@ -46,6 +56,8 @@ export interface InstallPlan {
   gameId: string;
   gameName: string;
   gamePath: string;
+  /** Steam's id for the game, which workshop steps download for. */
+  steamAppId?: string;
   methodIds: Record<string, string>;
   gameVersion?: string;
   /** The {temp} folder for this install. Made only if a step unpacks into it, and deleted at the end. */
@@ -95,6 +107,21 @@ const PLATFORM_NAMES: Record<Platform, string> = { windows: 'Windows', macos: 'm
 export function formatSize(bytes: number): string {
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Every file inside a folder, as relative paths with forward slashes. Links are refused. */
+function listFiles(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    for (const e of fs.readdirSync(path.join(dir, ...rel.split('/').filter(Boolean)), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) throw new Error(`"${r}" is a link, which is not allowed.`);
+      if (e.isDirectory()) walk(r);
+      else if (e.isFile()) out.push(r);
+    }
+  };
+  walk('');
+  return out.sort();
 }
 
 const whenApplies = (when: StepWhen | undefined, platform: Platform, version?: string): boolean =>
@@ -234,6 +261,7 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
     gameId: input.gameId,
     gameName: input.gameName,
     gamePath: input.gamePath,
+    steamAppId: input.steamAppId,
     methodIds: {},
     gameVersion: input.gameVersion,
     tempRoot,
@@ -266,6 +294,7 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
   }
   groups.push({ manifest: mod, wantedMethod: input.methodId, version: input.gameVersion });
 
+  let steamCmdMentioned = false; // the first Workshop download says that SteamCMD comes first
   const releaseCache = new Map<string, Awaited<ReturnType<EngineDeps['catalog']['release']>>>();
   const releaseOf = async (m: ModManifest) => {
     let r = releaseCache.get(m.id);
@@ -401,6 +430,68 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
           plan.notes.push(step.text);
           planned.text = `Note: ${step.text}`;
           break;
+        case 'workshop': {
+          if (deps.platform !== 'windows') throw new Error('Downloading from the Steam Workshop without Steam only works on Windows so far.');
+          if (!deps.workshop) throw new Error('This copy of the app cannot download from the Steam Workshop.');
+          if (!input.steamAppId) {
+            throw new Error(`${input.gameName} has no Steam app id in the catalog, so ${manifest.name} cannot be downloaded from the Steam Workshop.`);
+          }
+          const target = expandInstallPath(step.to, roots);
+          if (target === tempRoot || isInside(tempRoot, target)) throw new Error(`${manifest.name}: Workshop files cannot go into {temp}.`);
+          if (roots.workshop && (samePath(roots.workshop, target) || isInside(roots.workshop, target))) {
+            throw new Error(`${manifest.name}: Workshop files cannot go into Steam's own Workshop folder.`);
+          }
+          // Steam's public facts about the item: that it exists, that it belongs to this game, its name and size.
+          const info = (await deps.workshop.details([step.itemId])).get(step.itemId);
+          if (!info) throw new Error(`Steam does not know Workshop item ${step.itemId}, or it is not public, so ${manifest.name} cannot be downloaded.`);
+          if (info.appId !== input.steamAppId) throw new Error(`Workshop item ${step.itemId} (${info.title}) is not for ${input.gameName}.`);
+          planned.target = target;
+          planned.workshopItem = info;
+          const updating = (plan.earlierFiles[manifest.id] ?? []).some((g) => samePath(g.baseDir, target));
+          let text =
+            `Download ${info.title} (${formatSize(info.size)}, last updated ${isoDate(info.updated)}) from the Steam Workshop without signing in to Steam, ` +
+            `and add its files to ${target}. Only files it replaces are backed up first` +
+            (updating ? ', and files from the version you have now that this one no longer includes are moved to a backup too' : '');
+          if (!steamCmdMentioned && !deps.workshop.ready()) {
+            text += ". First, SteamCMD, Valve's own command-line version of Steam, is downloaded into this app's folder. It updates itself to about 160 MB, which takes a minute or two the first time";
+          }
+          steamCmdMentioned = true;
+          planned.text = text;
+          break;
+        }
+        case 'shortcut': {
+          if (deps.platform !== 'windows') throw new Error('Shortcuts can only be made on Windows so far.');
+          if (!deps.writeShortcut) throw new Error('This copy of the app cannot make shortcuts.');
+          const file = expandInstallPath(step.path, roots);
+          if (!/\.lnk$/i.test(file)) throw new Error(`${manifest.name}: a shortcut's path must end in .lnk.`);
+          if (file === tempRoot || isInside(tempRoot, file)) throw new Error(`${manifest.name}: a shortcut cannot go into {temp}.`);
+          const target = expandInstallPath(step.target, roots);
+          if (!/\.exe$/i.test(target) || !isInside(input.gamePath, target)) {
+            throw new Error(`${manifest.name}: a shortcut can only start a program inside the game folder.`);
+          }
+          const workDir = step.workDir ? expandInstallPath(step.workDir, roots) : path.dirname(target);
+          // An argument that starts with a folder token, such as {game}/ModTheSpire.jar, becomes a real path.
+          const files: string[] = [];
+          const args = (step.args ?? []).map((a) => {
+            if (!a.startsWith('{')) return a;
+            if (a.startsWith('{workshop}') && !roots.workshop) {
+              throw new Error(`${input.gameName} is not in a Steam library on this computer, so this way of installing ${manifest.name} does not work here. Choose another way.`);
+            }
+            const full = expandInstallPath(a, roots);
+            files.push(full);
+            return full;
+          });
+          if ([workDir, ...args].some((p) => p === tempRoot || isInside(tempRoot, p))) throw new Error(`${manifest.name}: a shortcut cannot use {temp}, which is deleted after the install.`);
+          planned.target = file;
+          planned.shortcut = { target, args, workDir, files };
+          const name = `"${path.basename(file, path.extname(file))}"`;
+          const inStartMenu = !!roots.startmenu && isInside(roots.startmenu, file);
+          const what = fs.existsSync(file)
+            ? `Replace ${inStartMenu ? `${name} in the Start menu` : `the shortcut ${file}`} (the one there now is backed up first)`
+            : `Add ${inStartMenu ? `${name} to the Start menu` : `the shortcut ${file}`}`;
+          planned.text = `${what}. It starts ${path.basename(target)}${args.length > 0 ? ` ${args.join(' ')}` : ''} in ${workDir}`;
+          break;
+        }
         case 'delete':
           throw new Error(`${manifest.name}: "delete" steps are only allowed in the uninstall list.`);
       }
@@ -541,16 +632,52 @@ export async function executeInstall(
   const downloads = new Map<string, Downloaded>(); // by lower-case file name
   const perMod = new Map<
     string,
-    { extracted: InstallRecord['extracted']; written: Set<string>; downloads: Downloaded[]; ran: boolean; launchedOnly: boolean }
+    {
+      extracted: InstallRecord['extracted'];
+      written: Set<string>;
+      downloads: Downloaded[];
+      ran: boolean;
+      launchedOnly: boolean;
+      workshop: { itemId: string; updated: number }[];
+    }
   >();
   const state = (modId: string) => {
     let s = perMod.get(modId);
-    if (!s) perMod.set(modId, (s = { extracted: [], written: new Set(), downloads: [], ran: false, launchedOnly: false }));
+    if (!s) perMod.set(modId, (s = { extracted: [], written: new Set(), downloads: [], ran: false, launchedOnly: false, workshop: [] }));
     return s;
   };
   const notes: string[] = [];
   const total = plan.steps.length;
   const inScratch = (p: string) => p === plan.tempRoot || isInside(plan.tempRoot, p);
+
+  /**
+   * After files were added to `target` the merge way (an unpack with merge, or a Workshop download):
+   * tidies away what an earlier version added and this one no longer has, and records the files that
+   * belong to the mod. `existedBefore` holds the files (lower case) that were there before this install.
+   */
+  const finishMerge = (modId: string, target: string, files: string[], roots: string[], existedBefore: Set<string>, replaced: number, replacedDir?: string) => {
+    const earlier = (plan.earlierFiles?.[modId] ?? []).filter((g) => samePath(g.baseDir, target));
+    const earlierOwned = new Set(earlier.flatMap((g) => g.files.map(fileKey)));
+    const inArchive = new Set(files.map(fileKey));
+    // Updating: what the earlier version added here and this one no longer has goes to a backup.
+    let staleDir: string | undefined;
+    let stale = 0;
+    for (const rel of earlier.flatMap((g) => g.files)) {
+      if (inArchive.has(fileKey(rel)) || !safeRelative(target, rel)) continue;
+      const p = path.join(target, ...rel.split('/'));
+      if (!fs.existsSync(p) || !fs.statSync(p).isFile()) continue; // only files are ever recorded
+      moveInto(p, (staleDir ??= newBackupDir(`${modId}-earlier-version`, deps)), rel);
+      pruneEmptyFolders(path.dirname(p), target);
+      stale++;
+    }
+    if (replaced > 0) notes.push(`${countFiles(replaced)} already there ${wasWere(replaced)} replaced. The old copies are in ${replacedDir}.`);
+    if (stale > 0) notes.push(`${countFiles(stale)} from the earlier version ${wasWere(stale)} no longer needed and ${wasWere(stale)} moved to ${staleDir}.`);
+    for (const rel of files) state(modId).written.add(fileKey(path.resolve(target, ...rel.split('/'))));
+    // The mod owns what it created, and its own files from an earlier install. Files it replaced
+    // that were already there (a loader someone else installed, say) stay when it is removed.
+    const owned = files.filter((rel) => !existedBefore.has(fileKey(rel)) || earlierOwned.has(fileKey(rel)));
+    state(modId).extracted.push({ baseDir: target, roots, files: owned });
+  };
 
   // The {temp} folder is ours alone (a fresh name for this install), so it is safe to remove whole.
   // The exception is an installer we could only hand to the shell: it may still be running from there.
@@ -624,27 +751,7 @@ export async function executeInstall(
             },
           });
           if (merge) {
-            const earlier = (plan.earlierFiles?.[ps.modId] ?? []).filter((g) => samePath(g.baseDir, target));
-            const earlierOwned = new Set(earlier.flatMap((g) => g.files.map(fileKey)));
-            const inArchive = new Set(result.files.map(fileKey));
-            // Updating: what the earlier version added here and this one no longer has goes to a backup.
-            let staleDir: string | undefined;
-            let stale = 0;
-            for (const rel of earlier.flatMap((g) => g.files)) {
-              if (inArchive.has(fileKey(rel)) || !safeRelative(target, rel)) continue;
-              const p = path.join(target, ...rel.split('/'));
-              if (!fs.existsSync(p) || !fs.statSync(p).isFile()) continue; // only files are ever recorded
-              moveInto(p, (staleDir ??= newBackupDir(`${ps.modId}-earlier-version`, deps)), rel);
-              pruneEmptyFolders(path.dirname(p), target);
-              stale++;
-            }
-            if (replaced > 0) notes.push(`${countFiles(replaced)} already there ${wasWere(replaced)} replaced. The old copies are in ${replacedDir}.`);
-            if (stale > 0) notes.push(`${countFiles(stale)} from the earlier version ${wasWere(stale)} no longer needed and ${wasWere(stale)} moved to ${staleDir}.`);
-            for (const rel of result.files) state(ps.modId).written.add(fileKey(path.resolve(target, ...rel.split('/'))));
-            // The mod owns what it created, and its own files from an earlier install. Files it replaced
-            // that were already there (a loader someone else installed, say) stay when it is removed.
-            const owned = result.files.filter((rel) => !existedBefore.has(fileKey(rel)) || earlierOwned.has(fileKey(rel)));
-            state(ps.modId).extracted.push({ baseDir: target, roots: result.roots, files: owned });
+            finishMerge(ps.modId, target, result.files, result.roots, existedBefore, replaced, replacedDir);
           } else {
             state(ps.modId).extracted.push({ baseDir: target, roots: result.roots });
           }
@@ -711,6 +818,45 @@ export async function executeInstall(
         case 'note':
           notes.push(step.text);
           break;
+        case 'workshop': {
+          const target = ps.target as string;
+          const item = ps.workshopItem;
+          if (!deps.workshop || !plan.steamAppId || !item) throw new Error('This copy of the app cannot download from the Steam Workshop.');
+          const folder = await deps.workshop.download(plan.steamAppId, step.itemId);
+          const files = listFiles(folder);
+          if (files.length === 0) throw new Error(`Steam sent no files for ${item.title}.`);
+          // Added to what is already there, like an unpack with merge: only files it replaces are backed up.
+          const existedBefore = new Set<string>();
+          let replacedDir: string | undefined;
+          let replaced = 0;
+          for (const rel of files) {
+            if (!safeRelative(target, rel)) throw new Error(`${item.title} contains a file with an unsafe name ("${rel}").`);
+            const dest = path.join(target, ...rel.split('/'));
+            if (fs.existsSync(dest)) existedBefore.add(fileKey(rel));
+            replaced += makeRoom(target, rel, () => (replacedDir ??= newBackupDir(`${ps.modId}-replaced`, deps)));
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.copyFileSync(path.join(folder, ...rel.split('/')), dest);
+          }
+          finishMerge(ps.modId, target, files, [...new Set(files.map((f) => f.split('/')[0]))], existedBefore, replaced, replacedDir);
+          state(ps.modId).workshop.push({ itemId: step.itemId, updated: item.updated });
+          break;
+        }
+        case 'shortcut': {
+          const file = ps.target as string;
+          const link = ps.shortcut;
+          if (!deps.writeShortcut || !link) throw new Error('This copy of the app cannot make shortcuts.');
+          if (!fs.existsSync(link.target)) throw new Error(`The program the shortcut should start is not there: ${link.target}`);
+          // A file it opens that is missing usually means this way of installing does not fit this copy of the game.
+          const missing = link.files.find((f) => !fs.existsSync(f));
+          if (missing) throw new Error(`The shortcut needs ${missing}, which is not there. Is this the right way to install for your copy of the game?`);
+          if (fs.existsSync(file)) {
+            const saved = copyToBackup(file, `${ps.modId}-${path.basename(file)}`, deps);
+            notes.push(`The shortcut that was there before was saved to ${saved}.`);
+          }
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          await deps.writeShortcut(file, { target: link.target, args: link.args, workDir: link.workDir });
+          break;
+        }
         case 'delete':
           throw new Error('Delete steps are not part of an install.');
       }
@@ -730,12 +876,14 @@ export async function executeInstall(
     const watched = manifest?.updates.asset ? globToRegExp(manifest.updates.asset) : undefined;
     const main = s.downloads.find((d) => watched?.test(d.name)) ?? s.downloads[0];
     const release = plan.releases[modId];
+    // Workshop items have no release; the date Steam last updated them is the version.
+    const workshopVersion = s.workshop.length > 0 ? isoDate(Math.max(...s.workshop.map((w) => w.updated))) : undefined;
     records.push({
       modId,
       gameId: plan.gameId,
       methodId: plan.methodIds[modId],
       gameVersion: plan.gameVersion,
-      version: release?.version ?? 'unknown',
+      version: release?.version ?? workshopVersion ?? 'unknown',
       tag: release?.tag,
       assetName: main?.name,
       assetHash: main?.sha256,
@@ -743,9 +891,11 @@ export async function executeInstall(
       installedAt: (deps.now?.() ?? new Date()).toISOString(),
       extracted: s.extracted.filter((g) => !inScratch(g.baseDir)), // scratch files are gone by now
       launchedOnly: s.launchedOnly || undefined,
+      workshop: s.workshop.length > 0 ? s.workshop : undefined,
     });
   }
-  const only = plan.steps.every((p) => p.step.type === 'open' || p.step.type === 'note');
+  // Opening a Steam page, notes and shortcuts install nothing by themselves; the user finishes the job.
+  const only = plan.steps.every((p) => p.step.type === 'open' || p.step.type === 'note' || p.step.type === 'shortcut');
   return {
     ok: true,
     message: only ? 'Done. Follow the notes below to finish.' : `${plan.modName} is installed.`,

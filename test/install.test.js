@@ -702,3 +702,239 @@ test('update status: by tag, by installer digest, and unknown when nothing can b
   assert.equal(computeStatus({ tag: 'v1' }, byTag, null).status, 'unknown');
   assert.equal(computeStatus({}, baseManifest({ updates: { strategy: 'external' } }), rel('v1', [])).status, 'unknown');
 });
+
+// ---------- Steam Workshop items without Steam, and shortcuts ----------
+
+/** A fake SteamCMD: each item is a set of files; it records what it was asked to download. */
+function fakeWorkshop(w, items) {
+  const got = [];
+  let ready = false;
+  w.deps.workshop = {
+    details: async (ids) => new Map(ids.filter((id) => items[id]).map((id) => [id, { itemId: id, appId: items[id].appId ?? '123', title: items[id].title, size: 2048, updated: items[id].updated }])),
+    ready: () => ready,
+    download: async (appId, itemId) => {
+      const dir = path.join(w.root, 'steamcmd', 'content', appId, itemId);
+      fs.rmSync(dir, { recursive: true, force: true });
+      for (const [rel, text] of Object.entries(items[itemId].files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+        fs.writeFileSync(path.join(dir, rel), text);
+      }
+      got.push(itemId);
+      ready = true;
+      return dir;
+    },
+  };
+  return got;
+}
+const workshopManifest = (id, itemId, to, over = {}) =>
+  baseManifest({ id, name: id, source: { type: 'workshop', itemId }, updates: { strategy: 'external' }, methods: [{ id: 'without-steam', label: 'W', steps: [{ type: 'workshop', itemId, to }] }], ...over });
+
+test('workshop: an item comes from Steam without Steam, and its files are added like an unpack with merge', async () => {
+  const w = world();
+  const items = {
+    111: { title: 'Loader', updated: 1674580000, files: { 'Loader.jar': 'loader v1' } },
+    222: { title: 'Lib', updated: 1755734400, files: { 'Lib.jar': 'lib v1', 'LibData/old.txt': 'only in v1' } },
+  };
+  const got = fakeWorkshop(w, items);
+  fs.writeFileSync(path.join(w.game, 'Loader.jar'), 'a copy put there by hand');
+  fs.writeFileSync(path.join(w.game, 'Mods', 'Other.jar'), 'another mod');
+  w.manifests.lib = workshopManifest('lib', '222', '{game}/Mods', { kind: 'dependency' });
+  w.manifests['mod-a'] = workshopManifest('mod-a', '111', '{game}', { dependencies: [{ id: 'lib' }] });
+
+  const plan = await buildInstallPlan(w.input('mod-a', 'without-steam', { steamAppId: '123' }), w.deps, []);
+  assert.deepEqual(plan.steps.map((s) => s.modId), ['lib', 'mod-a']);
+  assert.match(plan.steps[0].text, /^Download Lib \(2 KB, last updated 2025-08-21\) from the Steam Workshop without signing in to Steam, and add its files to /);
+  assert.match(plan.steps[0].text, /First, SteamCMD, Valve's own command-line version of Steam, is downloaded into this app's folder/);
+  assert.doesNotMatch(plan.steps[1].text, /SteamCMD/, 'said once');
+
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.deepEqual(got, ['222', '111']);
+  const read = (...p) => fs.readFileSync(path.join(w.game, ...p), 'utf8');
+  assert.equal(read('Loader.jar'), 'loader v1');
+  assert.equal(read('Mods', 'Lib.jar'), 'lib v1');
+  assert.equal(read('Mods', 'Other.jar'), 'another mod');
+  assert.ok(res.notes.some((n) => /^1 file already there was replaced\. The old copies are in /.test(n)), res.notes.join(' | '));
+  const rec = Object.fromEntries(res.records.map((r) => [r.modId, r]));
+  // The date Steam last changed the item is its version, and what it brought belongs to it.
+  assert.equal(rec.lib.version, '2025-08-21');
+  assert.deepEqual(rec.lib.workshop, [{ itemId: '222', updated: 1755734400 }]);
+  assert.deepEqual(rec.lib.extracted, [{ baseDir: path.join(w.game, 'Mods'), roots: ['Lib.jar', 'LibData'], files: ['Lib.jar', 'LibData/old.txt'] }]);
+  // The hand-placed copy was there first, so it stays the player's.
+  assert.deepEqual(rec['mod-a'].extracted[0].files, []);
+
+  // An update from Steam that no longer has one of the files: that file goes to a backup.
+  items[222] = { title: 'Lib', updated: 1760000000, files: { 'Lib.jar': 'lib v2' } };
+  const update = await buildInstallPlan(w.input('lib', 'without-steam', { steamAppId: '123' }), w.deps, res.records);
+  assert.match(update.steps[0].text, /files from the version you have now that this one no longer includes are moved to a backup too$/);
+  const res2 = await executeInstall(update, new Set(), w.deps, () => {});
+  assert.equal(res2.ok, true, res2.message);
+  assert.equal(read('Mods', 'Lib.jar'), 'lib v2');
+  assert.equal(fs.existsSync(path.join(w.game, 'Mods', 'LibData')), false);
+  assert.deepEqual(res2.records[0].workshop, [{ itemId: '222', updated: 1760000000 }]);
+});
+
+test('workshop: refused before anything is downloaded when it cannot work', async () => {
+  const w = world();
+  fakeWorkshop(w, { 111: { title: 'Loader', updated: 1, files: { 'a.jar': 'a' } }, 333: { title: 'Elsewhere', appId: '999', updated: 1, files: { 'b.jar': 'b' } } });
+  const plan = (itemId, to = '{game}', extra = { steamAppId: '123' }) => {
+    w.manifests['mod-a'] = workshopManifest('mod-a', itemId, to);
+    return buildInstallPlan(w.input('mod-a', 'without-steam', extra), w.deps, []);
+  };
+  await assert.rejects(plan('111', '{game}', {}), /has no Steam app id in the catalog/);
+  await assert.rejects(plan('333'), /Workshop item 333 \(Elsewhere\) is not for Game/);
+  await assert.rejects(plan('444'), /Steam does not know Workshop item 444, or it is not public/);
+  w.deps.platform = 'macos';
+  await assert.rejects(plan('111'), /only works on Windows so far/);
+  // Steam's own Workshop folder belongs to Steam.
+  const s = steamWorld();
+  fakeWorkshop(s, { 111: { title: 'Loader', updated: 1, files: { 'a.jar': 'a' } } });
+  s.manifests['mod-a'] = workshopManifest('mod-a', '111', '{workshop}/111');
+  await assert.rejects(buildInstallPlan(s.input('mod-a', 'without-steam'), s.deps, []), /cannot go into Steam's own Workshop folder/);
+});
+
+test('shortcut: starts a program in the game folder, fills in paths in its arguments, and backs up one already there', async () => {
+  const w = steamWorld();
+  const made = [];
+  w.deps.writeShortcut = async (file, link) => {
+    made.push({ file, link });
+    fs.writeFileSync(file, `lnk ${made.length}`);
+  };
+  fs.mkdirSync(path.join(w.game, 'jre', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(w.game, 'jre', 'bin', 'javaw.exe'), 'exe');
+  const shortcut = (over = {}) => ({ type: 'shortcut', path: '{startmenu}/Game with mods.lnk', target: '{game}/jre/bin/javaw.exe', args: ['-Dx=y', '-jar', '{workshop}/555/Loader.jar'], workDir: '{game}', ...over });
+  const startMenu = path.join(w.deps.env.appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const lnk = path.join(startMenu, 'Game with mods.lnk');
+  const jar = path.join(w.workshop('555'), 'Loader.jar');
+  w.manifests['mod-a'] = baseManifest({ methods: [{ id: 'm', label: 'M', steps: [shortcut()] }] });
+
+  const plan = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []);
+  assert.equal(plan.steps[0].text, `Add "Game with mods" to the Start menu. It starts javaw.exe -Dx=y -jar ${jar} in ${w.game}`);
+  // A file it would open has to be there too, or the shortcut would not work.
+  const notYet = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(notYet.ok, false);
+  assert.match(notYet.message, /The shortcut needs .*Loader\.jar, which is not there\. Is this the right way to install for your copy of the game\?$/);
+  assert.equal(made.length, 0);
+  fs.mkdirSync(w.workshop('555'), { recursive: true });
+  fs.writeFileSync(jar, 'jar');
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.equal(res.message, 'Done. Follow the notes below to finish.');
+  assert.deepEqual(made, [{ file: lnk, link: { target: path.join(w.game, 'jre', 'bin', 'javaw.exe'), args: ['-Dx=y', '-jar', jar], workDir: w.game } }]);
+  assert.deepEqual(res.records, [], 'a shortcut alone leaves nothing to track');
+
+  const again = await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []);
+  assert.match(again.steps[0].text, /^Replace "Game with mods" in the Start menu \(the one there now is backed up first\)\. /);
+  const res2 = await executeInstall(again, new Set(), w.deps, () => {});
+  assert.equal(res2.ok, true, res2.message);
+  const saved = res2.notes.map((n) => /^The shortcut that was there before was saved to (.+)\.$/.exec(n)?.[1]).find(Boolean);
+  assert.equal(fs.readFileSync(saved, 'utf8'), 'lnk 1');
+  assert.equal(fs.readFileSync(lnk, 'utf8'), 'lnk 2');
+
+  // What a shortcut may start, and where it may go.
+  const refused = async (step, pattern, world = w) => {
+    world.manifests['mod-a'] = baseManifest({ methods: [{ id: 'm', label: 'M', steps: [step] }] });
+    await assert.rejects(buildInstallPlan(world.input('mod-a', 'm'), world.deps, []), pattern);
+  };
+  await refused(shortcut({ target: '{home}/other.exe' }), /can only start a program inside the game folder/);
+  await refused(shortcut({ target: '{game}/run.bat' }), /can only start a program inside the game folder/);
+  await refused(shortcut({ path: '{startmenu}/Game.url' }), /must end in \.lnk/);
+  const plain = world();
+  plain.deps.writeShortcut = w.deps.writeShortcut;
+  await refused(shortcut(), /Game is not in a Steam library on this computer, so this way of installing Mod A does not work here/, plain);
+
+  // The program has to be there when the shortcut is made.
+  fs.rmSync(path.join(w.game, 'jre'), { recursive: true });
+  w.manifests['mod-a'] = baseManifest({ methods: [{ id: 'm', label: 'M', steps: [shortcut()] }] });
+  const missing = await executeInstall(await buildInstallPlan(w.input('mod-a', 'm'), w.deps, []), new Set(), w.deps, () => {});
+  assert.equal(missing.ok, false);
+  assert.match(missing.message, /The program the shortcut should start is not there/);
+});
+
+test('update status for Workshop items: by the date Steam last changed each one', () => {
+  const m = baseManifest({ updates: { strategy: 'external' } });
+  const rec = { workshop: [{ itemId: '1', updated: 1674580000 }, { itemId: '2', updated: 1755734400 }] };
+  const now = (a, b) => new Map([['1', { itemId: '1', updated: a }], ['2', { itemId: '2', updated: b }]]);
+  assert.deepEqual(computeStatus(rec, m, null, now(1674580000, 1755734400)), { status: 'up-to-date', latestVersion: '2025-08-21' });
+  assert.deepEqual(computeStatus(rec, m, null, now(1674580000, 1760000000)), { status: 'update-available', latestVersion: '2025-10-09' });
+  assert.equal(computeStatus(rec, m, null, null).status, 'unknown', 'Steam could not be asked');
+  assert.equal(computeStatus(rec, m, null, new Map([['1', { itemId: '1', updated: 1674580000 }]])).status, 'unknown', 'an item Steam no longer shows');
+});
+
+test('Say the Spire without Steam, with the real catalog entries: three downloads, a Start menu shortcut, and a clean removal', async () => {
+  const built = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'dist', 'catalog', 'catalog.json'), 'utf8'));
+  const w = world();
+  for (const id of ['say-the-spire', 'modthespire', 'basemod-slay-the-spire']) w.manifests[id] = built.mods.find((m) => m.id === id);
+  const got = fakeWorkshop(w, {
+    1605060445: { appId: '646570', title: 'ModTheSpire', updated: 1674580000, files: { 'ModTheSpire.jar': 'mts' } },
+    1605833019: { appId: '646570', title: 'BaseMod', updated: 1755734400, files: { 'BaseMod.jar': 'basemod' } },
+    2239220106: { appId: '646570', title: 'Say the Spire', updated: 1684900000, files: { 'sayTheSpire.jar': 'sts' } },
+  });
+  const made = [];
+  w.deps.writeShortcut = async (file, link) => {
+    made.push({ file, link });
+    fs.writeFileSync(file, 'lnk');
+  };
+  fs.mkdirSync(path.join(w.game, 'jre', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(w.game, 'jre', 'bin', 'javaw.exe'), 'exe');
+  const input = { modId: 'say-the-spire', methodId: 'without-steam', gameId: 'slay-the-spire', gameName: 'Slay the Spire', gamePath: w.game, steamAppId: '646570' };
+
+  const plan = await buildInstallPlan(input, w.deps, []);
+  assert.deepEqual(plan.steps.map((s) => s.step.type), ['workshop', 'workshop', 'workshop', 'shortcut', 'note', 'note']);
+  const res = await executeInstall(plan, new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.deepEqual(got, ['1605060445', '1605833019', '2239220106']);
+  for (const p of [['ModTheSpire.jar'], ['mods', 'BaseMod.jar'], ['mods', 'sayTheSpire.jar']]) assert.ok(fs.existsSync(path.join(w.game, ...p)), p.join('/'));
+  const lnk = path.join(w.deps.env.appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Slay the Spire with mods.lnk');
+  assert.deepEqual(made, [{
+    file: lnk,
+    link: {
+      target: path.join(w.game, 'jre', 'bin', 'javaw.exe'),
+      args: ['-Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge', '-jar', path.join(w.game, 'ModTheSpire.jar')],
+      workDir: w.game,
+    },
+  }]);
+  assert.deepEqual(res.records.map((r) => [r.modId, r.methodId, r.version]), [
+    ['modthespire', 'without-steam', '2023-01-24'],
+    ['basemod-slay-the-spire', 'without-steam', '2025-08-21'],
+    ['say-the-spire', 'without-steam', '2023-05-24'],
+  ]);
+
+  // Removing Say the Spire takes its jar and the shortcut, and leaves the loader and library for other mods.
+  const record = res.records.find((r) => r.modId === 'say-the-spire');
+  const removal = buildRemovePlan({ manifest: w.manifests['say-the-spire'], record, gameId: 'slay-the-spire', gameName: 'Slay the Spire', gamePath: w.game, steamAppId: '646570' }, w.deps);
+  assert.deepEqual(removal.steps.map((s) => s.targets), [[path.join(w.game, 'mods', 'sayTheSpire.jar')], [lnk]]);
+  const removed = await executeRemove(removal, w.deps);
+  assert.equal(removed.ok, true, removed.message);
+  assert.equal(fs.existsSync(lnk), false);
+  assert.equal(fs.existsSync(path.join(w.game, 'mods', 'sayTheSpire.jar')), false);
+  assert.ok(fs.existsSync(path.join(w.game, 'mods', 'BaseMod.jar')));
+  assert.ok(fs.existsSync(path.join(w.game, 'ModTheSpire.jar')));
+});
+
+test("Say the Spire from the Steam Workshop: the shortcut runs Steam's own mod launcher, and a copy without one is told so", async () => {
+  const built = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'dist', 'catalog', 'catalog.json'), 'utf8'));
+  const w = steamWorld();
+  for (const id of ['say-the-spire', 'modthespire', 'basemod-slay-the-spire']) w.manifests[id] = built.mods.find((m) => m.id === id);
+  const made = [];
+  w.deps.writeShortcut = async (file, link) => {
+    made.push({ file, link });
+    fs.writeFileSync(file, 'lnk');
+  };
+  fs.mkdirSync(path.join(w.game, 'jre', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(w.game, 'jre', 'bin', 'javaw.exe'), 'exe');
+  fs.writeFileSync(path.join(w.game, 'mts-launcher.jar'), 'jar');
+  const input = { modId: 'say-the-spire', methodId: 'workshop', gameId: 'slay-the-spire', gameName: 'Slay the Spire', gamePath: w.game, steamAppId: '123' };
+
+  const res = await executeInstall(await buildInstallPlan(input, w.deps, []), new Set(), w.deps, () => {});
+  assert.equal(res.ok, true, res.message);
+  assert.equal(res.message, 'Done. Follow the notes below to finish.');
+  assert.deepEqual(w.opened, ['1605060445', '1605833019', '2239220106'].map((id) => `steam://url/CommunityFilePage/${id}`));
+  assert.deepEqual(made.map((m) => m.link), [{ target: path.join(w.game, 'jre', 'bin', 'javaw.exe'), args: ['-jar', path.join(w.game, 'mts-launcher.jar')], workDir: w.game }]);
+  assert.deepEqual(res.records, [], 'Steam owns Workshop files, so there is nothing to track');
+
+  fs.rmSync(path.join(w.game, 'mts-launcher.jar'));
+  const wrongCopy = await executeInstall(await buildInstallPlan(input, w.deps, []), new Set(), w.deps, () => {});
+  assert.equal(wrongCopy.ok, false);
+  assert.match(wrongCopy.message, /The shortcut needs .*mts-launcher\.jar, which is not there/);
+});

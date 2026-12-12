@@ -59,6 +59,10 @@ type ModStep = { when?: StepWhen } & (
   | { type: 'open'; url: string }
   | { type: 'note'; text: string }
   | { type: 'delete'; path: string }
+  /** Download a Steam Workshop item without Steam (for copies of the game from elsewhere) and add its files to a folder. */
+  | { type: 'workshop'; itemId: string; to: string }
+  /** Make a Windows shortcut (.lnk), for example in the Start menu, that starts the game in a special way. */
+  | { type: 'shortcut'; path: string; target: string; args?: string[]; workDir?: string }
 );
 
 interface ReleaseAsset {
@@ -91,6 +95,8 @@ interface InstallRecord {
   extracted: { baseDir: string; roots: string[]; files?: string[] }[];
   /** True when an installer was started but we cannot tell whether it finished. */
   launchedOnly?: boolean;
+  /** Steam Workshop items downloaded without Steam, with when each was last updated (Unix seconds), to spot updates. */
+  workshop?: { itemId: string; updated: number }[];
 }
 
 interface InstallPlanView {
