@@ -219,7 +219,12 @@
             "when": { "$ref": "#/definitions/when" },
             "file": { "type": "string", "description": "Defaults to the most recent download." },
             "to": { "$ref": "#/definitions/unpackPath" },
-            "stripTopLevel": { "type": "boolean", "default": false }
+            "stripTopLevel": { "type": "boolean", "default": false },
+            "merge": {
+              "type": "boolean",
+              "default": false,
+              "description": "Add the archive's files to folders that are already there, instead of moving those folders to a backup first. Only files it replaces are backed up, and only this mod's own files are recorded for updates and removal. Use it when the archive has a folder that other mods or the player's settings also use, such as BepInEx, MelonLoader, Mods or UserData, or the game's own folders."
+            }
           }
         },
         {

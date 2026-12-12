@@ -239,6 +239,29 @@ leave nothing behind.
 Known limit: if the script fails, the files it came with stay where they were unpacked (nothing is
 recorded as installed). There is no automatic rollback yet, and no way yet to run a script when removing.
 
+## Unpacking into shared folders: `merge`
+
+By default an `extract` step first moves every top-level folder or file of the archive that is already
+in the destination to a backup, then unpacks a fresh copy. That keeps a folder the mod owns clean, such
+as `Mods/RimWorldAccess`. It is wrong for a folder other things live in: a zip with `BepInEx/plugins/Mod.dll`
+unpacked into `{game}` would move the player's whole `BepInEx` folder away, with every mod's settings in
+`BepInEx/config` and every other plugin. The same goes for MelonLoader's `Mods` and `UserData`, and for
+the game's own folders. (Issue #1.)
+
+`"merge": true` on the step unpacks into what is already there instead:
+
+- Only files the archive replaces are backed up, into one backup folder with the same layout.
+- The record keeps the files that belong to the mod (`files` beside `roots`): the ones it created, plus
+  its own files from an earlier install. A file it replaced that was already there, such as a loader
+  someone else installed, is backed up but not counted as the mod's.
+- Updating takes out, to a backup, files the earlier version added that the new one no longer has, so
+  no stale files are left behind, and tidies away folders that leaves empty.
+- Removing without an `uninstall` list moves just the mod's own files and tidies away empty folders.
+  An explicit `uninstall` list still wins, as before.
+- A `run` step after a merge can only start a file that this install has just written, since the
+  folder also holds files that were there before.
+- It has no effect when unpacking into `{temp}`, which is always a fresh folder.
+
 ## Still open
 
 1. **ModsConfig.xml merging.** For now it is replace-with-backup-and-confirm.

@@ -56,6 +56,8 @@ export interface InstallPlan {
   skipped: string[];
   notes: string[];
   releases: Record<string, ReleaseInfo>;
+  /** What an earlier install of each mod in this plan added with `merge`, so an update can take out files the new version no longer has. */
+  earlierFiles: Record<string, { baseDir: string; files: string[] }[]>;
 }
 
 export interface RemoveStep {
@@ -63,6 +65,11 @@ export interface RemoveStep {
   step: ModStep;
   /** For delete steps: what exists right now and will be moved to backup. */
   targets: string[];
+  /**
+   * Set when the targets are single files from an unpack with `merge`. They go into one backup
+   * folder, keeping their places relative to this folder, and folders they leave empty are removed.
+   */
+  baseDir?: string;
 }
 
 export interface RemovePlan {
@@ -125,6 +132,77 @@ function copyToBackup(src: string, label: string, deps: EngineDeps): string {
   return dest;
 }
 
+// ---------- merging into shared folders ----------
+
+function newBackupDir(label: string, deps: EngineDeps): string {
+  const dir = path.join(deps.backupsDir, `${backupStamp(deps)}-${safeName(label)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** Moves a file or folder into `dir`, at the same relative path (forward slashes) it had in its own folder. */
+function moveInto(src: string, dir: string, rel: string): void {
+  const dest = path.join(dir, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  try {
+    fs.renameSync(src, dest);
+  } catch {
+    fs.cpSync(src, dest, { recursive: true }); // renaming across drives fails; copy then remove
+    fs.rmSync(src, { recursive: true, force: true });
+  }
+}
+
+/** Removes folders left empty, from `dir` up to but never including `base`. */
+function pruneEmptyFolders(dir: string, base: string): void {
+  for (let d = dir; isInside(base, d); d = path.dirname(d)) {
+    try {
+      if (fs.readdirSync(d).length > 0) return;
+      fs.rmdirSync(d);
+    } catch {
+      return;
+    }
+  }
+}
+
+/** A recorded file path is only acted on if it stays inside its folder: no "..", nothing absolute. */
+function safeRelative(baseDir: string, rel: unknown): rel is string {
+  if (typeof rel !== 'string' || rel === '' || path.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) return false;
+  if (rel.split(/[\\/]/).some((s) => s === '' || s === '.' || s === '..')) return false;
+  return isInside(baseDir, path.join(baseDir, ...rel.split('/')));
+}
+
+const samePath = (a: string, b: string): boolean => path.relative(path.resolve(a), path.resolve(b)) === '';
+/** Windows and macOS folders usually ignore letter case, so compare file names without it. */
+const fileKey = (p: string): string => p.toLowerCase();
+const countFiles = (n: number): string => (n === 1 ? '1 file' : `${n} files`);
+const wasWere = (n: number): string => (n === 1 ? 'was' : 'were');
+
+/**
+ * Clears the way to write `rel` inside `base` when merging. Whatever is in the way goes into the
+ * backup folder from `backupDir()`: the file being replaced, or (rarely) a file standing where the
+ * archive needs a folder, or a folder where it needs a file. Returns how many things were moved.
+ */
+function makeRoom(base: string, rel: string, backupDir: () => string): number {
+  const segments = rel.split('/');
+  for (let i = 1; i < segments.length; i++) {
+    const p = path.join(base, ...segments.slice(0, i));
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(p);
+    } catch {
+      return 0; // missing, so nothing deeper exists either
+    }
+    if (!st.isDirectory()) {
+      moveInto(p, backupDir(), segments.slice(0, i).join('/'));
+      return 1;
+    }
+  }
+  const dest = path.join(base, ...segments);
+  if (!fs.existsSync(dest)) return 0;
+  moveInto(dest, backupDir(), rel);
+  return 1;
+}
+
 // ---------- planning ----------
 
 export interface PlanInput {
@@ -165,6 +243,7 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
     skipped: [],
     notes: [],
     releases: {},
+    earlierFiles: {},
   };
 
   // The manifest's own "things to know" belong on the review page, where the decision is made.
@@ -205,6 +284,11 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
     if (!method) throw new Error(isMain ? 'That way of installing is not available here.' : `${manifest.name} has no way to install on this computer.`);
     plan.methodIds[manifest.id] = method.id;
 
+    // Reinstalling or updating: remember what the earlier install added with merge.
+    const earlier = records.find((r) => r.modId === manifest.id && r.gameId === input.gameId);
+    const merged = (earlier?.extracted ?? []).flatMap((g) => (Array.isArray(g.files) ? [{ baseDir: g.baseDir, files: g.files }] : []));
+    if (merged.length > 0) plan.earlierFiles[manifest.id] = merged;
+
     const steps = [...method.steps, ...(manifest.afterInstall ?? [])].filter((s) => whenApplies(s.when, deps.platform, version));
     if (steps.length === 0) throw new Error(`${manifest.name} has no steps for ${PLATFORM_NAMES[deps.platform]}${version ? ` with game version ${version}` : ''}.`);
 
@@ -244,11 +328,19 @@ export async function buildInstallPlan(input: PlanInput, deps: EngineDeps, recor
           const file = step.file ?? lastName;
           if (!file || !downloaded.has(file)) throw new Error(`${manifest.name}: an unpack step has nothing to unpack.`);
           if (!/\.zip$/i.test(file)) throw new Error(`${file} is not a .zip file, which is the only archive type supported so far.`);
-          planned.target = expandInstallPath(step.to, roots);
-          unpackTargets.push(planned.target);
-          planned.text = isInside(tempRoot, planned.target) || planned.target === tempRoot
-            ? `Unpack ${file} into a temporary folder that is deleted when the installation ends`
-            : `Unpack ${file} into ${planned.target}. Any existing copy of the same folders is moved to a backup first`;
+          const target = expandInstallPath(step.to, roots);
+          planned.target = target;
+          unpackTargets.push(target);
+          if (isInside(tempRoot, target) || target === tempRoot) {
+            planned.text = `Unpack ${file} into a temporary folder that is deleted when the installation ends`;
+          } else if (step.merge) {
+            const updating = (plan.earlierFiles[manifest.id] ?? []).some((g) => samePath(g.baseDir, target));
+            planned.text =
+              `Unpack ${file} into ${target}, adding its files to the folders already there. Only files it replaces are backed up first` +
+              (updating ? ', and files from the version you have now that this one no longer includes are moved to a backup too' : '');
+          } else {
+            planned.text = `Unpack ${file} into ${target}. Any existing copy of the same folders is moved to a backup first`;
+          }
           break;
         }
         case 'run': {
@@ -376,6 +468,22 @@ export function buildRemovePlan(input: RemoveInput, deps: Pick<EngineDeps, 'env'
     }
   } else if (record && record.extracted.length > 0) {
     for (const group of record.extracted) {
+      if (group.files) {
+        // Unpacked with merge: its top-level folders are shared, so take out only this mod's own files.
+        if (!Array.isArray(group.files) || !group.files.every((rel) => safeRelative(group.baseDir, rel))) {
+          throw new Error('The saved install information looks damaged, so nothing was removed.');
+        }
+        const targets = group.files.map((rel) => path.join(group.baseDir, ...rel.split('/'))).filter((p) => fs.existsSync(p));
+        steps.push({
+          text: targets.length > 0
+            ? `Move ${targets.length === 1 ? 'the file' : `the ${targets.length} files`} ${manifest.name} added to ${group.baseDir} to a backup folder`
+            : `Nothing to move: the files ${manifest.name} added to ${group.baseDir} are already gone`,
+          step: { type: 'delete', path: group.baseDir },
+          targets,
+          baseDir: group.baseDir,
+        });
+        continue;
+      }
       for (const root of group.roots) {
         const target = path.join(group.baseDir, root);
         // Only ever remove things inside the folder we recorded, one level down.
@@ -431,10 +539,13 @@ export async function executeInstall(
   }
 
   const downloads = new Map<string, Downloaded>(); // by lower-case file name
-  const perMod = new Map<string, { extracted: InstallRecord['extracted']; downloads: Downloaded[]; ran: boolean; launchedOnly: boolean }>();
+  const perMod = new Map<
+    string,
+    { extracted: InstallRecord['extracted']; written: Set<string>; downloads: Downloaded[]; ran: boolean; launchedOnly: boolean }
+  >();
   const state = (modId: string) => {
     let s = perMod.get(modId);
-    if (!s) perMod.set(modId, (s = { extracted: [], downloads: [], ran: false, launchedOnly: false }));
+    if (!s) perMod.set(modId, (s = { extracted: [], written: new Set(), downloads: [], ran: false, launchedOnly: false }));
     return s;
   };
   const notes: string[] = [];
@@ -486,10 +597,23 @@ export async function executeInstall(
           const d = name ? downloads.get(`${ps.modId}:${name.toLowerCase()}`) : undefined;
           if (!d || !ps.target) throw new Error('Nothing was downloaded to unpack.');
           const target = ps.target;
+          const merge = !!step.merge && !inScratch(target);
+          const existedBefore = new Set<string>();
+          let replacedDir: string | undefined;
+          let replaced = 0;
           const result = await extractZip(d.file, target, {
             stripTopLevel: step.stripTopLevel,
-            beforeWrite: (roots) => {
+            beforeWrite: (roots, files) => {
               if (inScratch(target)) return; // a fresh scratch folder has nothing to back up
+              if (merge) {
+                // Add to what is there. Only files the archive replaces are backed up, so a shared
+                // folder (BepInEx, Mods, UserData...) keeps the player's settings and other mods.
+                for (const rel of files) {
+                  if (fs.existsSync(path.join(target, ...rel.split('/')))) existedBefore.add(fileKey(rel));
+                  replaced += makeRoom(target, rel, () => (replacedDir ??= newBackupDir(`${ps.modId}-replaced`, deps)));
+                }
+                return;
+              }
               for (const root of roots) {
                 const existing = path.join(target, root);
                 if (fs.existsSync(existing)) {
@@ -499,7 +623,31 @@ export async function executeInstall(
               }
             },
           });
-          state(ps.modId).extracted.push({ baseDir: target, roots: result.roots });
+          if (merge) {
+            const earlier = (plan.earlierFiles?.[ps.modId] ?? []).filter((g) => samePath(g.baseDir, target));
+            const earlierOwned = new Set(earlier.flatMap((g) => g.files.map(fileKey)));
+            const inArchive = new Set(result.files.map(fileKey));
+            // Updating: what the earlier version added here and this one no longer has goes to a backup.
+            let staleDir: string | undefined;
+            let stale = 0;
+            for (const rel of earlier.flatMap((g) => g.files)) {
+              if (inArchive.has(fileKey(rel)) || !safeRelative(target, rel)) continue;
+              const p = path.join(target, ...rel.split('/'));
+              if (!fs.existsSync(p) || !fs.statSync(p).isFile()) continue; // only files are ever recorded
+              moveInto(p, (staleDir ??= newBackupDir(`${ps.modId}-earlier-version`, deps)), rel);
+              pruneEmptyFolders(path.dirname(p), target);
+              stale++;
+            }
+            if (replaced > 0) notes.push(`${countFiles(replaced)} already there ${wasWere(replaced)} replaced. The old copies are in ${replacedDir}.`);
+            if (stale > 0) notes.push(`${countFiles(stale)} from the earlier version ${wasWere(stale)} no longer needed and ${wasWere(stale)} moved to ${staleDir}.`);
+            for (const rel of result.files) state(ps.modId).written.add(fileKey(path.resolve(target, ...rel.split('/'))));
+            // The mod owns what it created, and its own files from an earlier install. Files it replaced
+            // that were already there (a loader someone else installed, say) stay when it is removed.
+            const owned = result.files.filter((rel) => !existedBefore.has(fileKey(rel)) || earlierOwned.has(fileKey(rel)));
+            state(ps.modId).extracted.push({ baseDir: target, roots: result.roots, files: owned });
+          } else {
+            state(ps.modId).extracted.push({ baseDir: target, roots: result.roots });
+          }
           fs.rmSync(d.file, { force: true }); // the files are in place; the archive is not needed
           break;
         }
@@ -509,12 +657,17 @@ export async function executeInstall(
           if (step.path) {
             toRun = ps.target as string;
             // Run only what this install has just unpacked, never a file that was already on the computer.
-            const justMade = state(ps.modId).extracted.some((g) =>
-              g.roots.some((root) => {
-                const made = path.join(g.baseDir, root);
-                return toRun === made || isInside(made, toRun);
-              }),
-            );
+            // A merge leaves other files in the folders it writes to, so there it must be one of the files written.
+            const s = state(ps.modId);
+            const justMade =
+              s.written.has(fileKey(path.resolve(toRun))) ||
+              s.extracted.some((g) =>
+                !g.files &&
+                g.roots.some((root) => {
+                  const made = path.join(g.baseDir, root);
+                  return toRun === made || isInside(made, toRun);
+                }),
+              );
             if (!justMade) throw new Error('The script is not one of the files that were just unpacked, so it was not run.');
             if (!fs.existsSync(toRun)) throw new Error('The script was not found after unpacking.');
           } else {
@@ -606,7 +759,20 @@ export async function executeRemove(plan: RemovePlan, deps: EngineDeps): Promise
   let moved = 0;
   try {
     for (const s of plan.steps) {
-      if (s.step.type === 'delete') {
+      if (s.step.type === 'delete' && s.baseDir) {
+        // Single files from a merge: one backup folder, same layout, and empty folders tidied away.
+        const base = s.baseDir;
+        let dir: string | undefined;
+        let count = 0;
+        for (const target of s.targets) {
+          if (!fs.existsSync(target) || !isInside(base, target)) continue;
+          moveInto(target, (dir ??= newBackupDir(`${plan.modId}-files`, deps)), path.relative(base, target).split(path.sep).join('/'));
+          pruneEmptyFolders(path.dirname(target), base);
+          count++;
+        }
+        moved += count;
+        if (count > 0) notes.push(`${countFiles(count)} ${wasWere(count)} moved to ${dir}. You can delete that backup once you are sure.`);
+      } else if (s.step.type === 'delete') {
         for (const target of s.targets) {
           if (!fs.existsSync(target)) continue; // already gone since the plan was made
           const saved = moveToBackup(target, `${plan.modId}-${path.basename(target)}`, deps);
