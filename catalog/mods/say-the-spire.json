@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "say-the-spire",
+  "name": "Say the Spire",
+  "summary": "Screen reader accessibility for Slay the Spire: menus, the map, cards and combat are read aloud, with full keyboard control.",
+  "authors": ["bradjrenshaw"],
+  "homepage": "https://bradjrenshaw.github.io/say-the-spire/",
+  "game": { "id": "slay-the-spire", "name": "Slay the Spire" },
+  "platforms": ["windows"],
+  "source": { "type": "github", "repo": "bradjrenshaw/say-the-spire" },
+  "dependencies": [{ "id": "modthespire" }, { "id": "basemod-slay-the-spire" }],
+  "methods": [
+    {
+      "id": "workshop",
+      "label": "Steam Workshop",
+      "recommended": true,
+      "steps": [
+        { "type": "open", "url": "steam://url/CommunityFilePage/2239220106" },
+        { "type": "note", "text": "Click Subscribe on the Say the Spire page in Steam." }
+      ]
+    }
+  ],
+  "afterInstall": [
+    { "type": "note", "text": "To play with Say the Spire, start Slay the Spire with Steam's Play With Mods option instead of the normal Play. Steam's window for picking it can be hard to read with a screen reader. Say the Spire's documentation has a small script that starts the game with mods instead." },
+    { "type": "note", "text": "The ModTheSpire window opens first. The first time, press its Toggle all mods On/Off button so every mod is on, then press Play. After that, Play starts the game with the same mods." }
+  ],
+  "conflicts": [
+    { "note": "Keep only one copy of each mod. Say the Spire, BaseMod and ModTheSpire should each come either from the Steam Workshop or from the game's own folders, not both." }
+  ],
+  "detect": [
+    { "method": "workshop", "path": "{workshop}/2239220106/sayTheSpire.jar" },
+    { "path": "{game}/mods/sayTheSpire.jar" }
+  ],
+  "uninstall": [
+    { "when": { "method": "workshop" }, "type": "open", "url": "steam://url/CommunityFilePage/2239220106" },
+    { "when": { "method": "workshop" }, "type": "note", "text": "Steam owns the files of Workshop mods. Unsubscribe on the Steam page that opens, and Steam removes them." }
+  ],
+  "updates": { "strategy": "release-tag" }
+}

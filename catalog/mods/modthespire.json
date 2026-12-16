@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "modthespire",
+  "kind": "dependency",
+  "name": "ModTheSpire",
+  "summary": "The mod loader for Slay the Spire. Every Slay the Spire mod, including Say the Spire, needs it.",
+  "authors": ["kiooeht"],
+  "homepage": "https://github.com/kiooeht/ModTheSpire",
+  "license": "MIT",
+  "game": { "id": "slay-the-spire", "name": "Slay the Spire" },
+  "platforms": ["windows"],
+  "source": { "type": "workshop", "itemId": "1605060445" },
+  "methods": [
+    {
+      "id": "workshop",
+      "label": "Steam Workshop",
+      "recommended": true,
+      "steps": [
+        { "type": "open", "url": "steam://url/CommunityFilePage/1605060445" },
+        { "type": "note", "text": "Click Subscribe on the ModTheSpire page in Steam." }
+      ]
+    }
+  ],
+  "detect": [
+    { "method": "workshop", "path": "{workshop}/1605060445/ModTheSpire.jar" },
+    { "path": "{game}/ModTheSpire.jar" }
+  ],
+  "uninstall": [
+    { "when": { "method": "workshop" }, "type": "open", "url": "steam://url/CommunityFilePage/1605060445" },
+    { "when": { "method": "workshop" }, "type": "note", "text": "Steam owns the files of Workshop mods. Unsubscribe on the Steam page that opens, and Steam removes them." }
+  ],
+  "updates": { "strategy": "external" }
+}
