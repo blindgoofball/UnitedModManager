@@ -25,7 +25,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 1rem/1.5 system-ui, "Segoe UI", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 1rem/1.5 system-ui, "Segoe UI", sans-serif; overflow-wrap: break-word; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .skip-link { position: absolute; left: -999px; top: 0; padding: .5rem 1rem; background: var(--accent); color: var(--accent-fg); }
@@ -57,13 +57,18 @@ form .status { margin-top: .5rem; }
 ul.distribution { margin: .25rem 0 .5rem; padding-left: 1.25rem; }
 ul.reviews li:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 
-ul.cards { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: .75rem; }
+ul.cards { list-style: none; margin: 1rem 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 ul.cards > li { padding: .85rem 1.1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
 ul.cards p { margin: .15rem 0; }
 
-dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1.25rem; margin: .5rem 0 1rem; }
+dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1.25rem; margin: .5rem 0 1rem; }
 dl.facts dt { font-weight: 700; }
-dl.facts dd { margin: 0; }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+/* Zoomed in or in a narrow window, put each label above its value instead of squeezing the values. */
+@media (max-width: 25rem) {
+  dl.facts { grid-template-columns: minmax(0, 1fr); }
+  dl.facts dd { margin-bottom: .5rem; }
+}
 
 .badge { display: inline-block; margin-left: .5rem; padding: 0 .5rem; border: 2px solid currentColor; border-radius: 999px; font-size: .85rem; font-weight: 700; }
 
@@ -71,11 +76,11 @@ label { display: block; font-weight: 700; margin: .75rem 0 .25rem; }
 .field { margin: 1rem 0; }
 .field label { margin: 0 0 .15rem; }
 .hint { margin: 0 0 .35rem; color: var(--muted); font-size: .95rem; }
-.field input[type="text"], .field input[type="url"], .field textarea { width: 100%; max-width: 40rem; font: inherit; padding: .5rem .6rem; border: 2px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.field input[type="text"], .field input[type="url"], .field input[type="password"], .field textarea { width: 100%; max-width: 40rem; font: inherit; padding: .5rem .6rem; border: 2px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
 textarea.code { width: 100%; max-width: 60rem; font: .95rem/1.4 ui-monospace, Consolas, monospace; padding: .6rem; border: 2px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .group { margin: .5rem 0 1rem; padding-left: 1rem; border-left: 3px solid var(--border); }
 .group[hidden] { display: none; }
-input[type="search"], select { font: inherit; padding: .5rem .6rem; min-width: 16rem; max-width: 100%; border: 2px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+input[type="search"], select { font: inherit; padding: .5rem .6rem; min-width: min(16rem, 100%); max-width: 100%; border: 2px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
 fieldset { margin: 1rem 0; padding: .5rem 1rem 1rem; border: 1px solid var(--border); border-radius: 8px; }
 legend { font-weight: 700; padding: 0 .5rem; }
 .option { display: flex; align-items: baseline; gap: .6rem; margin: .4rem 0; }
@@ -84,8 +89,10 @@ ol { padding-left: 1.5rem; }
 ol li { margin: .35rem 0; }
 
 .controls { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.controls > * { max-width: 100%; }
 
-button.action { font: inherit; margin-top: .5rem; padding: .4rem 1rem; border: 2px solid var(--accent); border-radius: 6px; background: none; color: var(--accent); cursor: pointer; font-weight: 600; }
+button.action { font: inherit; margin: .5rem .5rem 0 0; padding: .4rem 1rem; border: 2px solid var(--accent); border-radius: 6px; background: none; color: var(--accent); cursor: pointer; font-weight: 600; }
+select + button.action { margin-left: .5rem; }
 button.action:hover { background: var(--accent); color: var(--accent-fg); }
 button.primary { background: var(--accent); color: var(--accent-fg); }
 
@@ -93,7 +100,10 @@ button.primary { background: var(--accent); color: var(--accent-fg); }
 header :focus-visible { outline-offset: 1px; }
 
 @media (forced-colors: active) {
-  nav button[aria-current="page"] { border-color: Highlight; }
+  /* Filled, so the current page can't be mistaken for the focus outline, which is Highlight too.
+     forced-color-adjust: none stops the text getting a Canvas backplate, which hides HighlightText. */
+  nav button[aria-current="page"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  nav button[aria-current="page"]:focus-visible { outline-color: CanvasText; }
   ul.cards > li { border-color: CanvasText; }
 }
 

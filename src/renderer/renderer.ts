@@ -861,7 +861,9 @@ async function showInstall(token: number, opts: ShowOptions): Promise<void> {
       return;
     }
     const progress = el('p');
-    v.body.replaceChildren(el('h2', {}, opts.remove ? 'Removing' : 'Installing'), progress);
+    const working = el('h2', { tabindex: '-1' }, opts.remove ? 'Removing' : 'Installing');
+    v.body.replaceChildren(working, progress);
+    working.focus(); // the button that was pressed is gone, so keep the keyboard on the page
     v.status.textContent = 'Starting…';
 
     let lastStep = 0;
